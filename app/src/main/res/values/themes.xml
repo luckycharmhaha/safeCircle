@@ -1,0 +1,4 @@
+<resources>
+    <!-- Compose draws the real UI; this theme only covers the window before Compose starts. -->
+    <style name="Theme.SafeCircle" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

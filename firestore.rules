@@ -1,0 +1,53 @@
+rules_version = '2';
+// Paste into Firebase Console → Firestore Database → Rules, then Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+
+    function isMember(groupId) {
+      return signedIn() &&
+        request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+    }
+
+    // Only you can read/write your profile and your emergency contacts.
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+      match /contacts/{contactId} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+    }
+
+    match /groups/{groupId} {
+      // Any signed-in user may read circle docs so a join code can be looked up.
+      // (Hardening idea: move "join by code" into a Cloud Function and restrict this to members.)
+      allow read: if signedIn();
+
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.memberIds == [request.auth.uid];
+
+      // A user may only add or remove THEMSELF from memberIds, and change nothing else.
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds'])
+        && (
+          request.resource.data.memberIds.toSet().difference(resource.data.memberIds.toSet()) == [request.auth.uid].toSet()
+          || resource.data.memberIds.toSet().difference(request.resource.data.memberIds.toSet()) == [request.auth.uid].toSet()
+        );
+
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+
+      // Members see each other's location; you can only write your own.
+      match /locations/{uid} {
+        allow read: if isMember(groupId);
+        allow write: if isMember(groupId) && request.auth.uid == uid;
+      }
+
+      // Members see the circle's alerts; you can only raise alerts as yourself.
+      match /alerts/{alertId} {
+        allow read: if isMember(groupId);
+        allow create: if isMember(groupId) && request.resource.data.uid == request.auth.uid;
+      }
+    }
+  }
+}

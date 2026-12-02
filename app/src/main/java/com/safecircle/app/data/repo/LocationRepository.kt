@@ -1,0 +1,85 @@
+package com.safecircle.app.data.repo
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.location.Location
+import android.os.Looper
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Wraps Google's Fused Location Provider (blends GPS, Wi-Fi and cell for accuracy vs. battery)
+ * and publishes the user's position to every circle they belong to.
+ * Callers must hold the location permission; the UI requests it before using this class.
+ */
+class LocationRepository(context: Context, private val db: FirebaseFirestore) {
+
+    private val fused = LocationServices.getFusedLocationProviderClient(context)
+
+    @Volatile
+    var lastKnown: Location? = null
+        private set
+
+    @SuppressLint("MissingPermission")
+    fun updates(intervalMs: Long = 10_000): Flow<Location> = callbackFlow {
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMs)
+            .setMinUpdateDistanceMeters(5f)
+            .build()
+        val callback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                result.lastLocation?.let { lastKnown = it; trySend(it) }
+            }
+        }
+        fused.requestLocationUpdates(request, callback, Looper.getMainLooper())
+        awaitClose { fused.removeLocationUpdates(callback) }
+    }
+
+    /** Best location we can get within a few seconds: fresh fix, else cached, else null. */
+    @SuppressLint("MissingPermission")
+    suspend fun currentLocation(): Location? {
+        lastKnown?.let { if (System.currentTimeMillis() - it.time < 60_000) return it }
+        val fresh = withTimeoutOrNull(6_000) {
+            runCatching { fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).await() }.getOrNull()
+        }
+        return (fresh ?: runCatching { fused.lastLocation.await() }.getOrNull())?.also { lastKnown = it }
+    }
+
+    /** Fire-and-forget write of this user's position into each circle. */
+    fun publish(uid: String, name: String, groupIds: List<String>, location: Location, sos: Boolean? = null) {
+        if (groupIds.isEmpty()) return
+        val data = mutableMapOf<String, Any>(
+            "uid" to uid,
+            "name" to name,
+            "lat" to location.latitude,
+            "lng" to location.longitude,
+            "accuracy" to location.accuracy,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        if (sos != null) data["sos"] = sos
+        val batch = db.batch()
+        groupIds.forEach { gid ->
+            batch.set(db.collection("groups").document(gid).collection("locations").document(uid), data, SetOptions.merge())
+        }
+        batch.commit()
+    }
+
+    fun setSosFlag(uid: String, groupIds: List<String>, sos: Boolean) {
+        if (groupIds.isEmpty()) return
+        val batch = db.batch()
+        groupIds.forEach { gid ->
+            batch.set(db.collection("groups").document(gid).collection("locations").document(uid), mapOf("sos" to sos), SetOptions.merge())
+        }
+        batch.commit()
+    }
+}
