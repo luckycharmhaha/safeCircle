@@ -106,7 +106,7 @@ class GuardianService : Service() {
         }
         if (useMotion) {
             motionDetector = MotionDetector(this) { event ->
-                onDanger(if (event == MotionEvent.FALL) AlertType.FALL else AlertType.STRUGGLE, 0.8f, event.name)
+                onDanger(if (event == MotionEvent.FALL) AlertType.FALL else AlertType.STRUGGLE, 1f, event.name) // rule-based: no model score
             }.also { it.start() }
         }
 

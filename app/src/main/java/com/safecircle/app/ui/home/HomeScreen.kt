@@ -255,9 +255,15 @@ private fun AlertRow(alert: Alert) {
         },
         headlineContent = { Text(if (safe) "${alert.name} is safe" else "${alert.name}: ${alert.alertType.label}") },
         supportingContent = {
-            val conf = if (alert.alertType in setOf(AlertType.SCREAM, AlertType.FALL, AlertType.STRUGGLE))
-                " · AI confidence ${(alert.confidence * 100).toInt()}%" else ""
-            Text(time + conf)
+            // Only the scream detector produces a real model score; motion alerts come from
+            // rule-based thresholds, so we say what was detected instead of showing a fake number.
+            val detail = when (alert.alertType) {
+                AlertType.SCREAM -> " · AI confidence ${(alert.confidence * 100).toInt()}%"
+                AlertType.FALL -> " · fall detected by motion sensors"
+                AlertType.STRUGGLE -> " · violent shaking detected by motion sensors"
+                else -> ""
+            }
+            Text(time + detail)
         },
         modifier = Modifier.clickable(enabled = alert.lat != null) {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${alert.lat},${alert.lng}?q=${alert.lat},${alert.lng}")))
