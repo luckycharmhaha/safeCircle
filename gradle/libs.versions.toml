@@ -11,7 +11,7 @@ firebaseBom = "33.7.0"
 coroutines = "1.9.0"
 playLocation = "21.3.0"
 mapsCompose = "6.2.1"
-tfliteTaskAudio = "0.4.4"
+litert = "1.4.2"
 junit = "4.13.2"
 
 [libraries]
@@ -38,7 +38,7 @@ kotlinx-coroutines-play-services = { group = "org.jetbrains.kotlinx", name = "ko
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playLocation" }
 maps-compose = { group = "com.google.maps.android", name = "maps-compose", version.ref = "mapsCompose" }
 
-tflite-task-audio = { group = "org.tensorflow", name = "tensorflow-lite-task-audio", version.ref = "tfliteTaskAudio" }
+litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

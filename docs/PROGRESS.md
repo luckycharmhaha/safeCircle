@@ -58,12 +58,50 @@ Note: re-running Colab later gives slightly different numbers (random training).
 
 ### Next session: start here
 1. ✅ **Threshold decided: 0.93** (session 3). Favour recall: a missed scream costs far more than a false alarm, and the 10 s cancel countdown makes false alarms cheap. Set in `CHOSEN_THRESHOLD`; 0.95 is still in the table as a check after the re-run.
-2. Colab runtime will have reset, so open the notebook and **Runtime → Run all** (~25 min). The notebook now includes UrbanSound and the threshold table.
-3. Final test-set check (once), then export cell → `safecircle_audio.tflite`, `yamnet_labels.txt`, `scream_metrics.json`, `pr_curve.png`.
+**Final run (session 3, 4 Dec): threshold 0.93, test set, run once:**
+
+| Model | Precision | Recall | F1 | False alarms | Missed |
+|---|---|---|---|---|---|
+| YAMNet rule (today's app) | 0.784 | 0.310 | 0.444 | 11/1033 | 89/129 |
+| **Our model @0.93** | **0.812** | **0.837** | **0.824** | 25/1033 | 21/129 |
+
+Saved in `ml/results/` (`scream_metrics.json`, `pr_curve.png`). The `.tflite` (17 MB) is in Downloads; it goes into the app in step 5.
+
+2. ✅ Colab runtime will have reset, so open the notebook and **Runtime → Run all** (~25 min). The notebook now includes UrbanSound and the threshold table.
+3. ✅ Final test-set check (once), then export cell → `safecircle_audio.tflite`, `yamnet_labels.txt`, `scream_metrics.json`, `pr_curve.png`.
 4. Optional: own phone recordings (`my_recordings/scream`, `my_recordings/not_scream`).
 5. Android: replace Task Library classifier with plain TFLite Interpreter (input 15,600 samples; outputs found by size: 521 YAMNet scores + 1 scream prob). Keep glass/gunshot from YAMNet scores.
 6. Install on phone, commit.
 7. Then: SisFall fall classifier.
+
+## Session 3 (4–5 Dec 2026): model in the app, first phone tests
+
+### Done
+- Threshold **0.93** chosen (recall over precision; cancel countdown makes false alarms cheap). Colab re-run; test results above (`ml/results/`).
+- Commit `e1aaab5`: confidence-label fix + `ml/` + threshold.
+- **Model integrated into the app (not committed yet):**
+  - `ml/ScreamDetector.kt` rewritten: plain TFLite `Interpreter` (LiteRT **1.4.2**; 2.x needs Kotlin 2.4, we use 2.1).
+    `AudioRecord` (VOICE_RECOGNITION, float PCM, 16 kHz), one frame every 0.48 s over a 0.975 s window, outputs found by size.
+  - New `ml/DistressDecider.kt`: scream = our prob ≥ 0.93, glass/gunshot = YAMNet score ≥ 0.35, each "2 of last 4 frames". 7 unit tests (`DistressDeciderTest`), all 12 tests pass.
+  - Assets: `safecircle_audio.tflite` + `yamnet_labels.txt` (old `yamnet.tflite` removed). Task Library dependency removed.
+  - Debug logging: `adb shell setprop log.tag.ScreamDetector VERBOSE` then `adb logcat ScreamDetector:V *:S` prints our score + YAMNet top-3 per frame.
+- Installed on the phone.
+
+### Phone test results (honest)
+- ✅ Scream video from laptop speaker → countdown (score 0.94).
+- ❌ **False alarms:** laughter, crying and even **normal speech** (YAMNet "Speech" 0.95+) score 0.6–0.97 with our model, often ≥ 0.93.
+  Quiet room scores ~0.00. Likely cause: domain gap. Training clips are clean; phone-mic audio (esp. laptop playback) sounds different.
+- ❌ **Putting the phone down** triggered a "hard fall" (rule-based detector).
+- ⚠️ An automatic SOS was probably **sent for real** during testing (an "SOS sent" notification was on the phone). Check with the user whether the contact got an SMS.
+
+### Next session: start here
+1. Ask: did a real SOS/SMS go out? Is guardian mode off?
+2. **Test mode** (recommended first): detectors + countdown run, but no SMS and no circle alert. Makes testing safe.
+3. Scream false alarms: record sounds **on the phone** (speech, laughter, TV, music, crying + some screams) → add as hard negatives/positives in the notebook (`my_recordings/`), retrain, re-pick threshold on validation.
+   Option to compare: block scream alarms when YAMNet's Speech/Laughter score is very high.
+   Until fixed, consider switching back to the old YAMNet rule for daily use.
+4. Fall false alarm → SisFall fall classifier (was already next on the plan).
+5. Integration committed as work in progress (session 3). Not pushed.
 
 ## Session 1: to-do list (kept for reference)
 

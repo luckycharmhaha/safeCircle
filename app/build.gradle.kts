@@ -73,7 +73,7 @@ dependencies {
     implementation(libs.play.services.location)
     implementation(libs.maps.compose)
 
-    implementation(libs.tflite.task.audio)
+    implementation(libs.litert)
 
     testImplementation(libs.junit)
 }

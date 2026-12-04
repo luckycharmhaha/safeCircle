@@ -1,0 +1,95 @@
+{
+  "threshold": 0.93,
+  "test_results": [
+    {
+      "model": "YAMNet rule (today)",
+      "precision": 0.784,
+      "recall": 0.31,
+      "f1": 0.444,
+      "false_alarms": "11/1033",
+      "missed_screams": "89/129"
+    },
+    {
+      "model": "Our model",
+      "precision": 0.812,
+      "recall": 0.837,
+      "f1": 0.824,
+      "false_alarms": "25/1033",
+      "missed_screams": "21/129"
+    }
+  ],
+  "data": [
+    {
+      "split": "test",
+      "source": "esc50",
+      "label": 0,
+      "files": 300
+    },
+    {
+      "split": "test",
+      "source": "kaggle",
+      "label": 0,
+      "files": 395
+    },
+    {
+      "split": "test",
+      "source": "kaggle",
+      "label": 1,
+      "files": 129
+    },
+    {
+      "split": "test",
+      "source": "urbansound",
+      "label": 0,
+      "files": 338
+    },
+    {
+      "split": "train",
+      "source": "esc50",
+      "label": 0,
+      "files": 1400
+    },
+    {
+      "split": "train",
+      "source": "kaggle",
+      "label": 0,
+      "files": 1842
+    },
+    {
+      "split": "train",
+      "source": "kaggle",
+      "label": 1,
+      "files": 603
+    },
+    {
+      "split": "train",
+      "source": "urbansound",
+      "label": 0,
+      "files": 1352
+    },
+    {
+      "split": "val",
+      "source": "esc50",
+      "label": 0,
+      "files": 300
+    },
+    {
+      "split": "val",
+      "source": "kaggle",
+      "label": 0,
+      "files": 394
+    },
+    {
+      "split": "val",
+      "source": "kaggle",
+      "label": 1,
+      "files": 130
+    },
+    {
+      "split": "val",
+      "source": "urbansound",
+      "label": 0,
+      "files": 310
+    }
+  ]
+}

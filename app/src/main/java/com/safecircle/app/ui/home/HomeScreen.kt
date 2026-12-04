@@ -204,7 +204,7 @@ fun HomeScreen() {
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         SettingRow(
                             title = "AI scream detection",
-                            subtitle = "On-device YAMNet model listens for screams, crying and breaking glass. Audio never leaves your phone.",
+                            subtitle = "Our own on-device scream model (built on Google's YAMNet) listens for screams and breaking glass. Audio never leaves your phone.",
                             checked = screamOn,
                         ) { c.settings.setScreamDetection(it); restartGuardianIfRunning() }
                         SettingRow(
