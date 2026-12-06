@@ -176,9 +176,11 @@ Saved in `ml/results/` (`scream_metrics.json`, `pr_curve.png`). The `.tflite` (1
 - Not tested yet: a second person joining with one tap (needs a friend's phone), and the signed-out case.
 - Don't take adb screenshots without asking: the phone may be showing private chats.
 
+- **GitHub Release v0.1.0 published** (made in the browser; `gh` CLI is not installed) with `SafeCircle.apk`
+  (debug build) attached. The web page's download button (`/releases/latest`) now works.
+  For a new release: build, copy the APK as `SafeCircle.apk`, new tag (v0.1.1, ...), attach, publish.
+
 ### Next session: start here
-1. GitHub Release with `app-debug.apk` attached (done in the browser; `gh` CLI is not installed), so the
-   web page's download button (`/releases/latest`) works. Check it after publishing.
 
 **After that:** README for recruiters, scream false alarms, SisFall, test mode OFF before daily use.
 
