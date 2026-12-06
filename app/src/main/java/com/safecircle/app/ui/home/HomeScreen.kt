@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -88,6 +89,14 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         private set
     private var countdownJob: Job? = null
 
+    /** null = still loading, so the "no contact" warning doesn't flash on start-up. */
+    val contactCount: StateFlow<Int?> = (c.auth.currentUser?.uid?.let { uid -> c.contacts.contacts(uid).map<List<*>, Int?> { it.size } }
+        ?: emptyFlow())
+        .catch { emit(null) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun showStatus(text: String) { status = text }
+
     val alerts: StateFlow<List<Alert>> = (c.auth.currentUser?.uid?.let { uid ->
         c.groups.myGroups(uid).map { g -> g.map { it.id } }.flatMapLatest { c.alerts.alertsForGroups(it) }
     } ?: emptyFlow())
@@ -130,7 +139,7 @@ private fun requiredPermissions(withMic: Boolean) = buildList {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen() {
+fun HomeScreen(onOpenContacts: () -> Unit = {}) {
     val c = appContainer()
     val context = LocalContext.current
     val vm: HomeViewModel = viewModel { HomeViewModel(c) }
@@ -139,6 +148,8 @@ fun HomeScreen() {
     val motionOn by c.settings.motionDetection.collectAsState()
     val testMode by c.settings.testMode.collectAsState()
     val alerts by vm.alerts.collectAsState()
+    val contactCount by vm.contactCount.collectAsState()
+    val noContacts = contactCount == 0
 
     var startAfterGrant by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -178,6 +189,26 @@ fun HomeScreen() {
                     }
                 }
             }
+            if (noContacts) {
+                item {
+                    Card(
+                        Modifier.fillMaxWidth().clickable(onClick = onOpenContacts),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    ) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Warning, null, tint = SosRed)
+                            Spacer(Modifier.size(12.dp))
+                            Column {
+                                Text("No emergency contact", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Nobody will get an SMS if you need help. Tap to add one. Guardian mode needs at least one.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 vm.status?.let { Text(it, Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -197,7 +228,10 @@ fun HomeScreen() {
                             subtitle = "Share live location with your circles and run AI danger detection in the background",
                             checked = guardianOn,
                         ) { on ->
-                            if (on) {
+                            if (on && noContacts) {
+                                vm.showStatus("Add an emergency contact first: guardian mode needs someone to send the SMS to.")
+                                onOpenContacts()
+                            } else if (on) {
                                 startAfterGrant = true
                                 permissionLauncher.launch(requiredPermissions(screamOn).toTypedArray())
                             } else GuardianService.stop(context)

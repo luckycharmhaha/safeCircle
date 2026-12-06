@@ -69,7 +69,15 @@ class ContactsViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    fun delete(contact: Contact) = viewModelScope.launch { runCatching { c.contacts.delete(uid, contact.id) } }
+    /** The last contact can't be deleted: an SOS with nobody to text is pointless. */
+    fun delete(contact: Contact) {
+        if (contacts.value.size <= 1) {
+            error = "You need at least one emergency contact. Add another one before deleting ${contact.name}."
+            return
+        }
+        error = null
+        viewModelScope.launch { runCatching { c.contacts.delete(uid, contact.id) }.onFailure { error = it.message } }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,7 +92,8 @@ fun ContactsScreen() {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 Text(
-                    "These people get an SMS with your location when you send an SOS. SMS works even without mobile data.",
+                    "These people get an SMS with your location when you send an SOS. SMS works even without mobile data. " +
+                        "You need at least one.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }

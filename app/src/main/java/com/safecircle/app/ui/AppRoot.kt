@@ -81,7 +81,11 @@ private fun MainScreen() {
         },
     ) { padding ->
         NavHost(nav, startDestination = "home", modifier = Modifier.padding(padding)) {
-            composable("home") { HomeScreen() }
+            composable("home") {
+                HomeScreen(onOpenContacts = {
+                    nav.navigate("contacts") { popUpTo("home") { saveState = true }; launchSingleTop = true; restoreState = true }
+                })
+            }
             composable("circles") { GroupsScreen(onOpenMap = { id -> nav.navigate("map?groupId=$id") }) }
             composable(
                 "map?groupId={groupId}",
