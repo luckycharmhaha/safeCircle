@@ -43,6 +43,13 @@ class GroupRepository(private val db: FirebaseFirestore) {
         return group
     }
 
+    /** Looks up a circle by its join code without joining it (for the invite-link dialog). */
+    suspend fun findByCode(rawCode: String): Group? {
+        val doc = groups.whereEqualTo("code", rawCode.trim().uppercase()).limit(1).get().await()
+            .documents.firstOrNull() ?: return null
+        return doc.toObject(Group::class.java)?.copy(id = doc.id)
+    }
+
     suspend fun joinGroup(uid: String, rawCode: String): Group {
         val code = rawCode.trim().uppercase()
         val doc = groups.whereEqualTo("code", code).limit(1).get().await().documents.firstOrNull()

@@ -29,6 +29,7 @@ import com.safecircle.app.SafeCircleApp
 import com.safecircle.app.ui.auth.AuthScreen
 import com.safecircle.app.ui.contacts.ContactsScreen
 import com.safecircle.app.ui.groups.GroupsScreen
+import com.safecircle.app.ui.groups.JoinInviteDialog
 import com.safecircle.app.ui.home.HomeScreen
 import com.safecircle.app.ui.map.MapScreen
 
@@ -45,20 +46,35 @@ private val tabs = listOf(
     Tab("contacts", "Contacts", Icons.Filled.Contacts),
 )
 
+/**
+ * [inviteCode] comes from a circle invite link. It waits while the user is signed out and is
+ * shown as a "Join?" dialog once they are in; [onInviteHandled] clears it.
+ */
 @Composable
-fun AppRoot() {
+fun AppRoot(inviteCode: String? = null, onInviteHandled: () -> Unit = {}) {
     val container = appContainer()
     val authFlow = remember { container.auth.authState() }
     val user by authFlow.collectAsState(initial = container.auth.currentUser)
 
-    if (user == null) AuthScreen() else MainScreen()
+    if (user == null) AuthScreen() else MainScreen(inviteCode, onInviteHandled)
 }
 
 @Composable
-private fun MainScreen() {
+private fun MainScreen(inviteCode: String?, onInviteHandled: () -> Unit) {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
+
+    if (inviteCode != null) {
+        JoinInviteDialog(
+            code = inviteCode,
+            onDismiss = onInviteHandled,
+            onJoined = {
+                onInviteHandled()
+                nav.navigate("circles") { popUpTo("home") { saveState = true }; launchSingleTop = true }
+            },
+        )
+    }
 
     Scaffold(
         bottomBar = {

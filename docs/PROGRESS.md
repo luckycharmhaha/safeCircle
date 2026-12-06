@@ -149,6 +149,37 @@ Saved in `ml/results/` (`scream_metrics.json`, `pr_curve.png`). The `.tflite` (1
 3. Later: SisFall fall classifier to replace the hand-tuned rules.
 4. Before daily use: turn test mode OFF.
 
+## Session 5 (6 Dec 2026): circle invite links (almost done)
+
+- **Web (Firebase Hosting, LIVE):** https://safecircle-fb7b7.web.app/join/<CODE>
+  - `firebase.json` (+ `.firebaserc`): folder `public/`, rewrite `/join/**` -> `/join/index.html`.
+    Note: the default ignore rule `**/.*` was removed, or `.well-known/` would not be uploaded.
+  - `public/join/index.html`: what SafeCircle is, the code, "open the app" button (Chrome intent link),
+    download button -> GitHub Releases `latest` (**no release exists yet**).
+  - `public/.well-known/assetlinks.json`: package `com.safecircle.app` + SHA-256 of the **debug** keystore
+    (`03:98:46:...:3B:77`, from `keytool -list -v -keystore %USERPROFILE%\.android\debug.keystore`, pass `android`).
+    Google's Digital Asset Links API confirms it. A release keystore will need its own fingerprint added.
+  - Deploy: `firebase deploy --only hosting --project safecircle-fb7b7` (CLI 15.38 installed with npm; user logged in).
+- **Android (built, 17/17 unit tests pass, NOT yet tested on the phone):**
+  - Manifest: App Links intent-filter (`autoVerify`, https, host `safecircle-fb7b7.web.app`, pathPrefix `/join/`).
+  - `ui/groups/InviteLink.kt`: builds the URL + share text, parses the code from the path (tests: `InviteLinkTest`).
+  - `MainActivity`: reads the link in `onCreate`/`onNewIntent`, keeps the code until the user is signed in.
+  - `ui/groups/JoinInviteDialog.kt`: looks the circle up first (`GroupRepository.findByCode`), shows
+    "Join '<name>'?" (or "already a member" / "not found"), joins with `joinGroup`, then goes to Circles.
+  - Share button now sends `Join my SafeCircle "<name>": https://safecircle-fb7b7.web.app/join/<CODE>`.
+
+### Next session: start here (stopped exactly here)
+1. Connect the phone (USB, unlock, allow debugging), install `app-debug.apk`.
+2. Check verification: `adb shell pm get-app-links com.safecircle.app` -> `safecircle-fb7b7.web.app: verified`.
+   If not: `adb shell pm verify-app-links --re-verify com.safecircle.app`.
+3. Test: share a circle to yourself (e.g. WhatsApp "message yourself"), tap the link -> app opens -> dialog.
+   Also: `adb shell am start -a android.intent.action.VIEW -d https://safecircle-fb7b7.web.app/join/<CODE>`.
+   Test signed-out case and the "already a member" case. Open the link in a browser on the laptop to see the web page.
+4. Make a GitHub Release with the APK so the download button works (APK is gitignored; attach it to the release).
+5. Commit + push.
+
+**After that:** README for recruiters, scream false alarms, SisFall, test mode OFF before daily use.
+
 ## Session 1: to-do list (kept for reference)
 
 ### To-do / next session

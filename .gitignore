@@ -12,3 +12,7 @@
 *.aab
 # Firebase config is project-specific; each developer downloads their own.
 google-services.json
+
+# Firebase deploy cache
+.firebase/
+firebase-debug.log

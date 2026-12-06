@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Join a SafeCircle</title>
+  <meta name="description" content="You've been invited to a SafeCircle: share live location and safety alerts with the people you trust.">
+  <style>
+    :root { color-scheme: light dark; --accent: #b3261e; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.5;
+      background: Canvas; color: CanvasText; padding: 24px;
+    }
+    main { max-width: 420px; width: 100%; }
+    h1 { font-size: 1.6rem; margin: 0 0 8px; }
+    p { margin: 0 0 16px; }
+    .code {
+      font: 600 2rem/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .2em;
+      padding: 12px 16px; border: 2px dashed var(--accent); border-radius: 12px; text-align: center; margin: 0 0 16px;
+    }
+    a.button {
+      display: block; text-align: center; text-decoration: none; font-weight: 600;
+      padding: 14px 16px; border-radius: 12px; margin: 0 0 12px;
+    }
+    a.primary { background: var(--accent); color: #fff; }
+    a.secondary { border: 1px solid currentColor; color: inherit; }
+    ol { padding-left: 20px; margin: 0 0 16px; }
+    small { opacity: .75; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <h1 id="title">You're invited to a SafeCircle</h1>
+  <p>SafeCircle is an Android safety app. People in a circle can see each other's live location and get an alert when someone presses SOS or the phone detects a scream or a fall.</p>
+
+  <div id="with-code" hidden>
+    <p>Your invite code:</p>
+    <div class="code" id="code"></div>
+    <a class="button secondary" id="open-app" href="#">I have the app: open it</a>
+  </div>
+
+  <a class="button primary" href="https://github.com/luckycharmhaha/safeCircle/releases/latest">Download the app (Android)</a>
+  <ol>
+    <li>Install the app. Android may warn about "unknown apps" because it isn't on the Play Store yet.</li>
+    <li>Sign in, then open this link again, or go to <b>Circles</b> → <b>Join with a code</b>.</li>
+  </ol>
+  <p><small>Source code: <a href="https://github.com/luckycharmhaha/safeCircle">github.com/luckycharmhaha/safeCircle</a></small></p>
+</main>
+<script>
+  // URL looks like /join/AB23CD. Codes use A-Z without I and O, and digits 2-9.
+  const match = location.pathname.match(/^\/join\/([A-HJ-NP-Z2-9]{6})\/?$/i);
+  if (match) {
+    const code = match[1].toUpperCase();
+    document.getElementById("code").textContent = code;
+    document.getElementById("with-code").hidden = false;
+    // Chrome on Android: an intent link opens the app directly when it is installed.
+    document.getElementById("open-app").href =
+      "intent://" + location.host + "/join/" + code + "#Intent;scheme=https;package=com.safecircle.app;end";
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.safecircle.app",
+      "sha256_cert_fingerprints": [
+        "03:98:46:21:78:DB:99:C6:98:A5:A7:6B:52:13:51:ED:32:14:56:40:1D:C3:FF:FF:79:75:94:B1:2E:EA:3B:77"
+      ]
+    }
+  }
+]

@@ -120,9 +120,9 @@ fun GroupsScreen(onOpenMap: (String) -> Unit) {
                         IconButton(onClick = { onOpenMap(g.id) }) { Icon(Icons.Filled.Map, "Open map") }
                         IconButton(onClick = {
                             val share = Intent(Intent.ACTION_SEND).setType("text/plain")
-                                .putExtra(Intent.EXTRA_TEXT, "Join my SafeCircle \"${g.name}\" with code ${g.code}")
-                            context.startActivity(Intent.createChooser(share, "Share code"))
-                        }) { Icon(Icons.Filled.Share, "Share code") }
+                                .putExtra(Intent.EXTRA_TEXT, InviteLink.shareText(g.name, g.code))
+                            context.startActivity(Intent.createChooser(share, "Share invite link"))
+                        }) { Icon(Icons.Filled.Share, "Share invite link") }
                         IconButton(onClick = { vm.leave(g) }) { Icon(Icons.AutoMirrored.Filled.ExitToApp, "Leave") }
                     }
                 }
