@@ -168,15 +168,17 @@ Saved in `ml/results/` (`scream_metrics.json`, `pr_curve.png`). The `.tflite` (1
     "Join '<name>'?" (or "already a member" / "not found"), joins with `joinGroup`, then goes to Circles.
   - Share button now sends `Join my SafeCircle "<name>": https://safecircle-fb7b7.web.app/join/<CODE>`.
 
-### Next session: start here (stopped exactly here)
-1. Connect the phone (USB, unlock, allow debugging), install `app-debug.apk`.
-2. Check verification: `adb shell pm get-app-links com.safecircle.app` -> `safecircle-fb7b7.web.app: verified`.
-   If not: `adb shell pm verify-app-links --re-verify com.safecircle.app`.
-3. Test: share a circle to yourself (e.g. WhatsApp "message yourself"), tap the link -> app opens -> dialog.
-   Also: `adb shell am start -a android.intent.action.VIEW -d https://safecircle-fb7b7.web.app/join/<CODE>`.
-   Test signed-out case and the "already a member" case. Open the link in a browser on the laptop to see the web page.
-4. Make a GitHub Release with the APK so the download button works (APK is gitignored; attach it to the release).
-5. Commit + push.
+## Session 6 (7 Dec 2026): invite links tested on the phone ✅
+
+- `pm get-app-links` showed `none` right after install; `pm verify-app-links --re-verify` -> `verified` within seconds.
+- Tapping the link in WhatsApp opens SafeCircle directly (no browser). Tested: unknown code -> "No circle found" ✅,
+  own circle -> "already a member" ✅, laptop browser -> web landing page ✅.
+- Not tested yet: a second person joining with one tap (needs a friend's phone), and the signed-out case.
+- Don't take adb screenshots without asking: the phone may be showing private chats.
+
+### Next session: start here
+1. GitHub Release with `app-debug.apk` attached (done in the browser; `gh` CLI is not installed), so the
+   web page's download button (`/releases/latest`) works. Check it after publishing.
 
 **After that:** README for recruiters, scream false alarms, SisFall, test mode OFF before daily use.
 
