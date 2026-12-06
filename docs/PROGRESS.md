@@ -119,10 +119,35 @@ Saved in `ml/results/` (`scream_metrics.json`, `pr_curve.png`). The `.tflite` (1
 - Gotcha: the first drop test "failed" because the Fall & struggle switch was off.
 - The USB connection to the phone drops often (cable/port).
 
-### Next session: start here
-1. Scream false alarms (speech/laughter/crying): record sounds on the phone, retrain (see session 3, step 3).
-2. Later: SisFall fall classifier to replace the hand-tuned rules.
-3. Before daily use: turn test mode OFF.
+- **At least one emergency contact required** (commit "Require at least one emergency contact"): the last
+  contact can't be deleted; guardian mode won't start without one (opens Contacts); red warning card on home.
+  The manual SOS button is deliberately NOT blocked (still alerts circles and the map). Tested on the phone ✅.
+- **Pushed to GitHub (public):** https://github.com/luckycharmhaha/safeCircle, branch `main` (local `master` renamed).
+  Commit emails rewritten to `180835579+luckycharmhaha@users.noreply.github.com` (user chose to hide their Gmail);
+  local `git config user.email` is set to it. Optional for the user: GitHub Settings → Emails → "Keep my email private".
+
+### Next session: start here (stopped exactly here)
+**Was about to start: circle invite LINKS.** Plan explained to the user; waiting for their "yes" to start.
+- Today the share text is plain: `Join my SafeCircle "<name>" with code <CODE>` (`ui/groups/GroupsScreen.kt` ~line 122).
+- Goal: share `Join my SafeCircle "<name>": https://safecircle-fb7b7.web.app/join/<CODE>`.
+  - App installed → the link opens the app → "Join '<name>'?" → one tap joins (reuse `GroupRepository.joinGroup`).
+  - App not installed → web page: what SafeCircle is + download button + the code.
+- Build plan:
+  1. Firebase Hosting (free, project `safecircle-fb7b7`): `public/join/index.html` landing page +
+     `public/.well-known/assetlinks.json` (Android App Links; needs the debug keystore SHA-256 from
+     `gradlew signingReport` / keytool), rewrite `/join/**` → landing page.
+  2. Android: `intent-filter` with `android:autoVerify="true"`, https, host `safecircle-fb7b7.web.app`, pathPrefix `/join/`
+     in `AndroidManifest.xml`; handle the intent in `MainActivity` → join dialog (after login if signed out).
+  3. Change the share text to include the link.
+  4. Download button → APK on GitHub Releases (not on the Play Store, so users see the "unknown apps" warning).
+- Needs from the user: install the Firebase CLI (npm) + one browser login (`firebase login`). Go one step at a time.
+- Firebase Dynamic Links is shut down, so don't use it.
+
+**After that:**
+1. README.md for recruiters (what it does, screenshots, model results table).
+2. Scream false alarms (speech/laughter/crying): record sounds on the phone, retrain (see session 3, step 3).
+3. Later: SisFall fall classifier to replace the hand-tuned rules.
+4. Before daily use: turn test mode OFF.
 
 ## Session 1: to-do list (kept for reference)
 
