@@ -11,7 +11,9 @@ enum class MotionEvent { FALL, STRUGGLE }
  * Everything is in units of g (1g = 9.81 m/s^2 = phone at rest).
  *
  * FALL is a 3-stage pattern from fall-detection research:
- *   1. free fall   - magnitude drops well below 1g (the phone is falling)
+ *   1. free fall   - magnitude stays well below 1g for at least [Config.minFreeFallMs]
+ *                    (a real fall lasts 0.3 s+; a quick hand movement when you put the
+ *                    phone down dips for only a reading or two, so it must not count)
  *   2. impact      - a spike above ~2.5g within 1 s of the free fall
  *   3. stillness   - 2 s later the signal is almost flat (person/phone lying still)
  *
@@ -24,6 +26,7 @@ class MotionAnalyzer(private val config: Config = Config()) {
 
     data class Config(
         val freeFallG: Double = 0.4,
+        val minFreeFallMs: Long = 100,
         val impactG: Double = 2.5,
         val impactWindowMs: Long = 1_000,
         val stillnessDelayMs: Long = 2_000,
@@ -39,6 +42,7 @@ class MotionAnalyzer(private val config: Config = Config()) {
     private data class Sample(val t: Long, val g: Double)
 
     private val buffer = ArrayDeque<Sample>()
+    private var lowSince = NONE   // start of the current run of readings below freeFallG
     private var freeFallAt = NONE
     private var impactAt = NONE
     private var lastEventAt = Long.MIN_VALUE / 2
@@ -53,13 +57,19 @@ class MotionAnalyzer(private val config: Config = Config()) {
 
         // ---- Fall state machine ----
         if (impactAt == NONE) {
-            if (g < config.freeFallG) freeFallAt = timeMs
+            if (g < config.freeFallG) {
+                if (lowSince == NONE) lowSince = timeMs
+                if (timeMs - lowSince >= config.minFreeFallMs) freeFallAt = timeMs
+            } else {
+                lowSince = NONE
+            }
             if (freeFallAt != NONE && timeMs - freeFallAt > config.impactWindowMs) freeFallAt = NONE
             if (freeFallAt != NONE && g > config.impactG) impactAt = timeMs
         } else if (timeMs - impactAt >= config.stillnessDelayMs) {
             val window = buffer.filter { it.t >= timeMs - config.stillnessWindowMs }.map { it.g }
             impactAt = NONE
             freeFallAt = NONE
+            lowSince = NONE
             if (std(window) < config.stillnessMaxStdG) return emit(timeMs, MotionEvent.FALL)
         }
 
@@ -79,6 +89,7 @@ class MotionAnalyzer(private val config: Config = Config()) {
 
     private fun emit(t: Long, e: MotionEvent): MotionEvent {
         lastEventAt = t
+        lowSince = NONE
         freeFallAt = NONE
         impactAt = NONE
         return e

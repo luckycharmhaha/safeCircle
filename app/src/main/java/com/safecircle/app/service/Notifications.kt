@@ -72,6 +72,17 @@ object Notifications {
             .setAutoCancel(true)
             .build()
 
+    /** Shown in test mode instead of sending: says what would have happened and why. */
+    fun testAlert(context: Context, text: String) =
+        NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("TEST MODE: nothing was sent")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(openApp(context))
+            .setAutoCancel(true)
+            .build()
+
     fun circleAlert(context: Context, alert: Alert) =
         NotificationCompat.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)

@@ -130,7 +130,7 @@ class GuardianService : Service() {
 
     /** Called by a detector. Starts the cancellable countdown unless one is already running. */
     @Synchronized
-    private fun onDanger(type: AlertType, confidence: Float, @Suppress("UNUSED_PARAMETER") reason: String) {
+    private fun onDanger(type: AlertType, confidence: Float, reason: String) {
         if (pendingSos?.isActive == true) return
         if (System.currentTimeMillis() - lastSosAt < SOS_COOLDOWN_MS) return
         pendingSos = scope.launch {
@@ -139,6 +139,15 @@ class GuardianService : Service() {
                 delay(1_000)
             }
             Notifications.cancel(this@GuardianService, Notifications.ID_COUNTDOWN)
+            if (container.settings.testMode.value) {
+                // No SMS, no circle alert, no cooldown: just report what was detected.
+                val score = if (type == AlertType.SCREAM) " (score ${"%.2f".format(confidence)})" else ""
+                Notifications.notify(
+                    this@GuardianService, Notifications.ID_SOS_SENT,
+                    Notifications.testAlert(this@GuardianService, "Would have sent: ${type.label}$score. Detector: $reason."),
+                )
+                return@launch
+            }
             lastSosAt = System.currentTimeMillis()
             val result = container.sos.trigger(type, confidence)
             Notifications.notify(

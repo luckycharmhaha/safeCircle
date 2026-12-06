@@ -137,6 +137,7 @@ fun HomeScreen() {
     val guardianOn by GuardianService.running.collectAsState()
     val screamOn by c.settings.screamDetection.collectAsState()
     val motionOn by c.settings.motionDetection.collectAsState()
+    val testMode by c.settings.testMode.collectAsState()
     val alerts by vm.alerts.collectAsState()
 
     var startAfterGrant by remember { mutableStateOf(false) }
@@ -212,6 +213,12 @@ fun HomeScreen() {
                             subtitle = "Motion sensors detect a hard fall or the phone being violently shaken or snatched.",
                             checked = motionOn,
                         ) { c.settings.setMotionDetection(it); restartGuardianIfRunning() }
+                        SettingRow(
+                            title = "Test mode",
+                            subtitle = if (testMode) "ON: automatic alerts are only shown on this phone. No SMS, no circle alert. (The SOS button is always real.)"
+                                else "OFF: automatic alerts send real SMS and circle alerts.",
+                            checked = testMode,
+                        ) { c.settings.setTestMode(it) }
                         Text(
                             "Automatic alerts give you 10 seconds to cancel before anything is sent.",
                             style = MaterialTheme.typography.bodySmall,

@@ -103,6 +103,27 @@ Saved in `ml/results/` (`scream_metrics.json`, `pr_curve.png`). The `.tflite` (1
 4. Fall false alarm → SisFall fall classifier (was already next on the plan).
 5. Integration committed as work in progress (session 3). Not pushed.
 
+## Session 4 (6 Dec 2026): test mode + fall false alarm fixed
+
+- Confirmed: the emergency contact **did get a real SOS SMS** during session 3 testing.
+- **Test mode** (`Settings.testMode`, on by default, switch on the home screen): automatic alerts run the
+  detectors and the 10 s countdown, then show a "TEST MODE: nothing was sent" notification
+  (type, score, detector) instead of SMS/circle alert. Manual SOS button is always real. No cooldown in test mode.
+- **Fall false alarm fixed** (`MotionAnalyzer`): free fall must last >= 100 ms (`minFreeFallMs`), not a single
+  reading. New unit test "putting the phone down on a table is not a fall"; 13/13 tests pass.
+- Debug logging: `adb shell setprop log.tag.MotionDetector VERBOSE`, then `adb logcat MotionDetector:V *:S`
+  (only readings < 0.7g or > 1.8g are logged).
+- Phone results: putting the phone down 5-6 times -> no alert ✅. Drops onto a bed (~1 m): free fall 0.3-0.4 s,
+  impact 9-12g -> FALL detected ✅. Later drops within 30 s are ignored by the analyzer's cooldown (by design).
+- Accelerometer runs at ~125 Hz on the A26 (not 50 Hz). The rules use milliseconds, so this is fine.
+- Gotcha: the first drop test "failed" because the Fall & struggle switch was off.
+- The USB connection to the phone drops often (cable/port).
+
+### Next session: start here
+1. Scream false alarms (speech/laughter/crying): record sounds on the phone, retrain (see session 3, step 3).
+2. Later: SisFall fall classifier to replace the hand-tuned rules.
+3. Before daily use: turn test mode OFF.
+
 ## Session 1: to-do list (kept for reference)
 
 ### To-do / next session

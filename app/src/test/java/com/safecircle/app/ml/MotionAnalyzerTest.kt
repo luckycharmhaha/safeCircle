@@ -43,6 +43,16 @@ class MotionAnalyzerTest {
     }
 
     @Test
+    fun `putting the phone down on a table is not a fall`() {
+        // Seen on the phone: a short dip as the hand moves down, a hit on the table, then still.
+        val trace = repeat(1.0, 1_000) +   // in the hand
+            repeat(0.3, 40) +               // quick downward movement (2 readings)
+            repeat(3.0, 40) +               // hits the table
+            repeat(1.0, 3_000)              // lying still
+        assertTrue(run(MotionAnalyzer(), trace).isEmpty())
+    }
+
+    @Test
     fun `normal walking triggers nothing`() {
         val walking = List(500) { i -> 1.0 + 0.3 * sin(2 * PI * 1.8 * i * stepMs / 1000.0) }
         assertTrue(run(MotionAnalyzer(), walking).isEmpty())
