@@ -180,7 +180,18 @@ Saved in `ml/results/` (`scream_metrics.json`, `pr_curve.png`). The `.tflite` (1
   (debug build) attached. The web page's download button (`/releases/latest`) now works.
   For a new release: build, copy the APK as `SafeCircle.apk`, new tag (v0.1.1, ...), attach, publish.
 
+- **Map switched from Google Maps to OpenStreetMap** (user wants no billing at all; Google needed a card/UPI Autopay).
+  MapLibre Android SDK 13.8.0 (plain `MapView` in `AndroidView`; osmdroid is archived, the MapLibre Compose wrapper is
+  pre-1.0) + free OpenFreeMap tiles (`tiles.openfreemap.org/styles/liberty`, no key). Members = GeoJSON source +
+  circle layer (violet / red for SOS) + name labels (font `Noto Sans Bold`); tap a dot -> card with "Updated ...".
+  `MAPS_API_KEY` wiring removed. Tested on the phone ✅. APK grew 59 -> 110 MB (MapLibre native libs for all CPU types):
+  shrink later with ABI splits / an App Bundle. The v0.1.0 release APK still has the old (blank) Google map.
+- README rewritten for recruiters (scream model section, results table, PR curve). Screenshots still missing:
+  `<!-- SCREENSHOTS -->` marks the spot. Don't use map screenshots that show where the user lives.
+
 ### Next session: start here
+1. README screenshots (home, circles, SOS countdown, test-mode alert notification), then push.
+2. New release (v0.2.0) with the OpenStreetMap map, ideally with a smaller APK.
 
 **After that:** README for recruiters, scream false alarms, SisFall, test mode OFF before daily use.
 
