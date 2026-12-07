@@ -13,6 +13,8 @@ import com.google.firebase.Timestamp
 import com.safecircle.app.SafeCircleApp
 import com.safecircle.app.data.Geo
 import com.safecircle.app.data.LocationSharing
+import com.safecircle.app.data.Trail
+import com.safecircle.app.data.model.TrailPoint
 import com.safecircle.app.data.model.AlertType
 import com.safecircle.app.ml.MotionDetector
 import com.safecircle.app.ml.MotionEvent
@@ -60,6 +62,7 @@ class GuardianService : Service() {
     private var useMotion = false
     @Volatile private var groupIds = emptyList<String>()
     @Volatile private var sharingNow = false
+    @Volatile private var trail = emptyList<TrailPoint>()
     private val startedAt = Timestamp.now()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -113,6 +116,7 @@ class GuardianService : Service() {
                 .distinctUntilChanged()
                 .collectLatest { (until, sos) ->
                     if (LocationSharing.isSharing(until, sos, System.currentTimeMillis())) {
+                        if (!sharingNow) trail = emptyList() // a new sharing session starts a new trail
                         sharingNow = true
                         shareLiveLocation(uid, name, if (sos) LocationSharing.FOREVER else until)
                     } else if (sharingNow) {
@@ -140,16 +144,21 @@ class GuardianService : Service() {
         scope.launch { listenForCircleAlerts(uid, groupIdsFlow) }
     }
 
-    /** Sends a position when the user moves, plus a once-a-minute heartbeat (see Geo.shouldPublish). */
+    /**
+     * Sends a position when the user moves, plus a once-a-minute heartbeat (see Geo.shouldPublish).
+     * The trail rides along in the same write. It lives in a field, not here, so "+30 min"
+     * (which restarts this function) doesn't wipe it.
+     */
     private suspend fun shareLiveLocation(uid: String, name: String, until: Long?) {
         var lastLat: Double? = null
         var lastLng: Double? = null
         var lastSentAt = 0L
         container.locations.updates().collect { loc ->
             val now = System.currentTimeMillis()
+            trail = Trail.add(trail, loc.latitude, loc.longitude, loc.accuracy, now)
             val ids = groupIds
             if (ids.isNotEmpty() && Geo.shouldPublish(lastLat, lastLng, lastSentAt, loc.latitude, loc.longitude, now)) {
-                container.locations.publish(uid, name, ids, loc, until = until)
+                container.locations.publish(uid, name, ids, loc, until = until, trail = trail)
                 lastLat = loc.latitude; lastLng = loc.longitude; lastSentAt = now
             }
         }

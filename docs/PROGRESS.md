@@ -236,6 +236,15 @@ Phone-tested ✅: dialog, countdown, +30 min, stop / share again.
 - "Stopped sharing at" had no time while offline (server timestamp not yet confirmed reads as null):
   member locations are now read with `ServerTimestampBehavior.ESTIMATE`.
 
+- **Committed** as `bffa431` (phase 1 only, not pushed).
+
+### Phase 2: trail + follow (45 unit tests pass; phone-tested ✅)
+- `data/Trail.kt`: point added after >= 25 m, fixes worse than 50 m accuracy skipped, max 100 points.
+  Sent as `trail` array with the normal position write (no extra writes); deleted on stopSharing.
+  Kept in a service field so "+30 min" doesn't wipe it; reset when a new sharing session starts.
+- Map: trail LineLayer under the dots (same colours); Follow/Unfollow on the member card, "Following X · Stop" bar;
+  a finger drag stops following. Auto-centre now only once per circle + when someone goes into SOS.
+
 ## Session 1: to-do list (kept for reference)
 
 ### To-do / next session

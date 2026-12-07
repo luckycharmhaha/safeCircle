@@ -52,12 +52,14 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 
 /*
@@ -65,11 +67,14 @@ import org.maplibre.geojson.Point
  * OpenFreeMap tile server: no API key, no account, no billing.
  * Members are drawn as dots from a GeoJSON source: violet = live, orange = still sharing but no
  * update for 3+ min, faded grey = stopped sharing (last known spot), red = SOS.
+ * While sharing, a line in the same colour shows the member's recent path (their "trail").
  */
 private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 private const val SOURCE_ID = "members"
 private const val DOTS_LAYER = "member-dots"
 private const val NAMES_LAYER = "member-names"
+private const val TRAILS_SOURCE_ID = "trails"
+private const val TRAILS_LAYER = "member-trails"
 private val VIOLET = 0xFF7E57C2.toInt()
 private val ORANGE = 0xFFFB8C00.toInt()
 private val GREY = 0xFF9E9E9E.toInt()
@@ -101,19 +106,35 @@ fun MapScreen(initialGroupId: String?) {
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
     var tappedUid by remember { mutableStateOf<String?>(null) }
+    var followUid by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Redraw the dots whenever a member moves, changes state, or goes quiet.
     LaunchedEffect(style, onMap, now) {
         style?.getSourceAs<GeoJsonSource>(SOURCE_ID)?.setGeoJson(onMap.toFeatures(now) { clockTime(context, it) })
+        style?.getSourceAs<GeoJsonSource>(TRAILS_SOURCE_ID)?.setGeoJson(onMap.toTrailFeatures(now))
     }
 
-    // Jump to a member when a circle's data first arrives: SOS first, then live, then anyone.
+    // Jump to a member once when a circle's data first arrives (SOS first, then live, then anyone),
+    // and again whenever someone goes into SOS. Not on every update, or the map would keep jumping.
     val focus = onMap.minByOrNull { focusRank(it.status(now)) }
-    LaunchedEffect(map, groupId, focus?.uid, focus?.sos) {
+    val sosUid = onMap.firstOrNull { it.sos }?.uid
+    var centeredFor by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(map, groupId, focus != null, sosUid) {
         val m = map ?: return@LaunchedEffect
-        val lat = focus?.lat ?: return@LaunchedEffect
-        val lng = focus.lng ?: return@LaunchedEffect
-        m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15.0))
+        if (followUid != null || (centeredFor == groupId && sosUid == null)) return@LaunchedEffect
+        val target = onMap.firstOrNull { it.uid == sosUid } ?: focus ?: return@LaunchedEffect
+        m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(target.lat!!, target.lng!!), 15.0))
+        centeredFor = groupId
+    }
+
+    // Follow: keep the camera on one member as they move. Dragging the map turns it off.
+    val followed = onMap.firstOrNull { it.uid == followUid }
+    LaunchedEffect(map, followUid, followed?.lat, followed?.lng) {
+        val m = map ?: return@LaunchedEffect
+        val lat = followed?.lat ?: return@LaunchedEffect
+        val lng = followed.lng ?: return@LaunchedEffect
+        val zoom = maxOf(m.cameraPosition.zoom, 15.0)
+        m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), zoom), 800)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -121,6 +142,7 @@ fun MapScreen(initialGroupId: String?) {
             modifier = Modifier.fillMaxSize(),
             onReady = { m, s -> map = m; style = s },
             onMemberTap = { tappedUid = it },
+            onUserMovedMap = { followUid = null },
         )
         Column(Modifier.align(Alignment.TopCenter).padding(8.dp)) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -131,8 +153,16 @@ fun MapScreen(initialGroupId: String?) {
             if (groups.isEmpty()) Text("Join or create a circle to see members here.")
             if (noPosition.isNotEmpty()) StoppedList(noPosition, myUid = uid, Modifier.padding(top = 4.dp))
         }
-        onMap.firstOrNull { it.uid == tappedUid }?.let { m ->
-            MemberCard(m, now, Modifier.align(Alignment.BottomCenter).padding(12.dp)) { tappedUid = null }
+        val tapped = onMap.firstOrNull { it.uid == tappedUid }
+        if (tapped != null) {
+            MemberCard(
+                tapped, now, following = tapped.uid == followUid,
+                onFollow = { followUid = if (followUid == tapped.uid) null else tapped.uid },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
+                onClose = { tappedUid = null },
+            )
+        } else if (followed != null) {
+            FollowingBar(followed.name, Modifier.align(Alignment.BottomCenter).padding(12.dp)) { followUid = null }
         }
     }
 }
@@ -143,10 +173,11 @@ private fun MapLibreView(
     modifier: Modifier,
     onReady: (MapLibreMap, Style) -> Unit,
     onMemberTap: (String?) -> Unit,
+    onUserMovedMap: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val mapView = remember { createMapView(context, onReady, onMemberTap) }
+    val mapView = remember { createMapView(context, onReady, onMemberTap, onUserMovedMap) }
 
     DisposableEffect(lifecycle, mapView) {
         val observer = LifecycleEventObserver { _, event ->
@@ -174,6 +205,7 @@ private fun createMapView(
     context: Context,
     onReady: (MapLibreMap, Style) -> Unit,
     onMemberTap: (String?) -> Unit,
+    onUserMovedMap: () -> Unit,
 ): MapView {
     MapLibre.getInstance(context.applicationContext)
     return MapView(context).apply {
@@ -186,6 +218,10 @@ private fun createMapView(
             map.setStyle(Style.Builder().fromUri(STYLE_URL)) { style ->
                 addMemberLayers(style)
                 onReady(map, style)
+            }
+            // A finger drag/pinch (not our own camera animations) means the user wants to look around.
+            map.addOnCameraMoveStartedListener { reason ->
+                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) onUserMovedMap()
             }
             map.addOnMapClickListener { point ->
                 // Look for a member dot within ~24 px of the tap, so small dots are easy to hit.
@@ -200,6 +236,22 @@ private fun createMapView(
 }
 
 private fun addMemberLayers(style: Style) {
+    style.addSource(GeoJsonSource(TRAILS_SOURCE_ID))
+    style.addLayer(
+        LineLayer(TRAILS_LAYER, TRAILS_SOURCE_ID).withProperties(
+            PropertyFactory.lineWidth(4f),
+            PropertyFactory.lineOpacity(0.7f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            PropertyFactory.lineColor(
+                Expression.match(
+                    Expression.get("state"), Expression.color(VIOLET),
+                    Expression.stop("sos", Expression.color(Color.RED)),
+                    Expression.stop("stale", Expression.color(ORANGE)),
+                )
+            ),
+        )
+    )
     style.addSource(GeoJsonSource(SOURCE_ID))
     style.addLayer(
         CircleLayer(DOTS_LAYER, SOURCE_ID).withProperties(
@@ -269,6 +321,18 @@ private fun List<MemberLocation>.toFeatures(now: Long, clock: (Timestamp?) -> St
         }
     })
 
+/** One line per member who is sharing: their trail, ending at where they are now. */
+private fun List<MemberLocation>.toTrailFeatures(now: Long): FeatureCollection =
+    FeatureCollection.fromFeatures(mapNotNull { m ->
+        val status = m.status(now)
+        if (status == MemberStatus.STOPPED) return@mapNotNull null
+        val points = m.trail.map { Point.fromLngLat(it.lng, it.lat) } + Point.fromLngLat(m.lng!!, m.lat!!)
+        if (points.size < 2) return@mapNotNull null
+        Feature.fromGeometry(LineString.fromLngLats(points)).apply {
+            addStringProperty("state", status.name.lowercase())
+        }
+    })
+
 private fun ago(t: Timestamp?, now: Long): String =
     t?.let { DateUtils.getRelativeTimeSpanString(it.toDate().time, now, DateUtils.MINUTE_IN_MILLIS).toString() } ?: "just now"
 
@@ -299,7 +363,10 @@ private fun StoppedList(members: List<MemberLocation>, myUid: String, modifier: 
 }
 
 @Composable
-private fun MemberCard(m: MemberLocation, now: Long, modifier: Modifier, onClose: () -> Unit) {
+private fun MemberCard(
+    m: MemberLocation, now: Long, following: Boolean, onFollow: () -> Unit,
+    modifier: Modifier, onClose: () -> Unit,
+) {
     val context = LocalContext.current
     val status = m.status(now)
     val updated = ago(m.updatedAt, now)
@@ -321,7 +388,21 @@ private fun MemberCard(m: MemberLocation, now: Long, modifier: Modifier, onClose
                 )
                 Text(detail, style = MaterialTheme.typography.bodySmall)
             }
+            if (status != MemberStatus.STOPPED) {
+                TextButton(onClick = onFollow) { Text(if (following) "Unfollow" else "Follow") }
+            }
             TextButton(onClick = onClose) { Text("Close") }
+        }
+    }
+}
+
+/** Shown at the bottom while following someone, so it's clear why the map keeps moving. */
+@Composable
+private fun FollowingBar(name: String, modifier: Modifier, onStop: () -> Unit) {
+    Card(modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Following $name", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            TextButton(onClick = onStop) { Text("Stop") }
         }
     }
 }

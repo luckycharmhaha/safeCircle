@@ -39,6 +39,8 @@ data class MemberLocation(
     val sharingUntil: Timestamp? = null,
     val stoppedAt: Timestamp? = null,
     val updatedAt: Timestamp? = null,
+    /** Recent path while sharing, oldest first. Cleared when sharing stops. */
+    val trail: List<TrailPoint> = emptyList(),
 ) {
     /** How the map shows this member at time [now] (epoch ms). */
     fun status(now: Long): MemberStatus {
@@ -64,6 +66,13 @@ data class MemberLocation(
 }
 
 enum class MemberStatus { LIVE, STALE, SOS, STOPPED }
+
+/** One point of a member's trail. [t] = when it was recorded (epoch ms). */
+data class TrailPoint(
+    val lat: Double = 0.0,
+    val lng: Double = 0.0,
+    val t: Long = 0L,
+)
 
 data class Contact(
     val id: String = "",

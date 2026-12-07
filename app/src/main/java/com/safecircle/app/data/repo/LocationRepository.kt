@@ -14,6 +14,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import com.safecircle.app.data.LocationSharing
+import com.safecircle.app.data.model.TrailPoint
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -64,7 +65,7 @@ class LocationRepository(context: Context, private val db: FirebaseFirestore) {
      */
     fun publish(
         uid: String, name: String, groupIds: List<String>, location: Location,
-        sos: Boolean? = null, until: Long? = null,
+        sos: Boolean? = null, until: Long? = null, trail: List<TrailPoint>? = null,
     ) {
         if (groupIds.isEmpty()) return
         val data = mutableMapOf<String, Any?>(
@@ -79,6 +80,7 @@ class LocationRepository(context: Context, private val db: FirebaseFirestore) {
             "updatedAt" to FieldValue.serverTimestamp(),
         )
         if (sos != null) data["sos"] = sos
+        if (trail != null) data["trail"] = trail.map { mapOf("lat" to it.lat, "lng" to it.lng, "t" to it.t) }
         val batch = db.batch()
         groupIds.forEach { gid ->
             batch.set(db.collection("groups").document(gid).collection("locations").document(uid), data, SetOptions.merge())
@@ -88,7 +90,7 @@ class LocationRepository(context: Context, private val db: FirebaseFirestore) {
 
     /**
      * Sharing ended. The last position stays, so the circle sees a faded dot
-     * "stopped sharing at <time>" where the user was last seen.
+     * "stopped sharing at <time>" where the user was last seen. The trail is deleted.
      */
     fun stopSharing(uid: String, groupIds: List<String>) {
         if (groupIds.isEmpty()) return
@@ -96,6 +98,7 @@ class LocationRepository(context: Context, private val db: FirebaseFirestore) {
             "sharing" to false,
             "sharingUntil" to null,
             "stoppedAt" to FieldValue.serverTimestamp(),
+            "trail" to FieldValue.delete(),
         )
         val batch = db.batch()
         groupIds.forEach { gid ->
