@@ -173,6 +173,7 @@ fun HomeScreen(onOpenContacts: () -> Unit = {}) {
 
     val sharingUntil by c.sharing.until.collectAsState()
     val sosActive by c.sharing.sos.collectAsState()
+    val journey by c.journeys.active.collectAsState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     // Keyed on the timer: when it starts or changes, read the clock right away. With a stale `now`
     // (up to 15 s old) a fresh 15 min timer showed as "16 min left" until the next tick.
@@ -271,7 +272,7 @@ fun HomeScreen(onOpenContacts: () -> Unit = {}) {
                         }
                         if (guardianOn) {
                             SharingStatus(
-                                until = sharingUntil, sos = sosActive, now = now,
+                                until = sharingUntil, sos = sosActive, journeyTo = journey?.destName, now = now,
                                 onExtend = { c.sharing.extend() },
                                 onStop = { c.sharing.stop() },
                                 onShareAgain = { askDuration = true },
@@ -351,13 +352,14 @@ private fun ShareDurationDialog(onConfirm: (Int) -> Unit, onDismiss: () -> Unit)
 /** Under the Guardian switch: is my location being shared, and for how long? */
 @Composable
 private fun SharingStatus(
-    until: Long?, sos: Boolean, now: Long,
+    until: Long?, sos: Boolean, journeyTo: String?, now: Long,
     onExtend: () -> Unit, onStop: () -> Unit, onShareAgain: () -> Unit,
 ) {
     val context = LocalContext.current
     val sharing = LocationSharing.isSharing(until, sos, now)
     val text = when {
         sos -> "SOS: sharing your location until you tap \"I'm safe\""
+        journeyTo != null -> "On a journey to $journeyTo: sharing until you arrive. Manage it on the Map."
         until == LocationSharing.FOREVER -> "Sharing your location until you stop it"
         until != null && until > now -> {
             val endsAt = DateUtils.formatDateTime(context, until, DateUtils.FORMAT_SHOW_TIME)
@@ -374,6 +376,7 @@ private fun SharingStatus(
         Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when {
                 sos -> Unit // the SOS override can only be ended with "I'm safe"
+                journeyTo != null -> Unit // ends on arrival, or with "End journey" on the Map
                 sharing -> {
                     if (until != LocationSharing.FOREVER) OutlinedButton(onClick = onExtend) { Text("+30 min") }
                     TextButton(onClick = onStop) { Text("Stop sharing") }
@@ -398,7 +401,7 @@ private fun SettingRow(title: String, subtitle: String, checked: Boolean, onChan
 @Composable
 private fun AlertRow(alert: Alert) {
     val context = LocalContext.current
-    val safe = alert.alertType == AlertType.SAFE
+    val safe = alert.alertType.isGoodNews
     val time = alert.createdAt?.toDate()?.time?.let { DateUtils.getRelativeTimeSpanString(it).toString() } ?: ""
     ListItem(
         leadingContent = {
@@ -407,7 +410,15 @@ private fun AlertRow(alert: Alert) {
                 tint = if (safe) SafeGreen else SosRed,
             )
         },
-        headlineContent = { Text(if (safe) "${alert.name} is safe" else "${alert.name}: ${alert.alertType.label}") },
+        headlineContent = {
+            Text(
+                when (alert.alertType) {
+                    AlertType.SAFE -> "${alert.name} is safe"
+                    AlertType.ARRIVED -> "${alert.name} arrived safely"
+                    else -> "${alert.name}: ${alert.alertType.label}"
+                }
+            )
+        },
         supportingContent = {
             // Only the scream detector produces a real model score; motion alerts come from
             // rule-based thresholds, so we say what was detected instead of showing a fake number.

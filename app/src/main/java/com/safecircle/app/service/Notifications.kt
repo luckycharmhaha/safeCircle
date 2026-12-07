@@ -25,6 +25,7 @@ object Notifications {
     const val ID_COUNTDOWN = 2
     const val ID_SOS_SENT = 3
     const val ID_SHARING = 4
+    const val ID_JOURNEY = 5
 
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -120,12 +121,15 @@ object Notifications {
         NotificationCompat.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentTitle(
-                if (alert.alertType == AlertType.SAFE) "${alert.name} is safe"
-                else "${alert.name} needs help!"
+                when (alert.alertType) {
+                    AlertType.SAFE -> "${alert.name} is safe"
+                    AlertType.ARRIVED -> "${alert.name} arrived safely"
+                    else -> "${alert.name} needs help!"
+                }
             )
             .setContentText(alert.alertType.label + if (alert.lat != null) ". Tap to see location." else "")
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(if (alert.alertType.isGoodNews) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_MAX)
+            .setCategory(if (alert.alertType.isGoodNews) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(true)
             .setContentIntent(
                 if (alert.lat != null && alert.lng != null) {
@@ -136,6 +140,43 @@ object Notifications {
                     )
                 } else openApp(context)
             )
+            .build()
+
+    /** Journey: "Are you OK?" Unanswered by the deadline -> circle alert + SMS. */
+    fun journeyCheck(context: Context, late: Boolean, destName: String, secondsLeft: Long) =
+        NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("Are you OK? Alerting your circle in ${secondsLeft / 60}:${"%02d".format(secondsLeft % 60)}")
+            .setContentText(
+                if (late) "You haven't reached $destName yet." else "You haven't moved for a while on your way to $destName."
+            )
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setContentIntent(openApp(context))
+            .addAction(0, "I'm OK", servicePending(context, GuardianService.ACTION_JOURNEY_OK, 15))
+            .build()
+
+    fun journeyArrived(context: Context, destName: String) =
+        NotificationCompat.Builder(context, CHANNEL_SHARING)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle("You arrived at $destName")
+            .setContentText("Your circle was told you arrived safely. Journey ended.")
+            .setContentIntent(openApp(context))
+            .setAutoCancel(true)
+            .build()
+
+    /** On a circle member's phone: someone's journey is overdue and their phone has gone quiet. */
+    fun journeyOverdue(context: Context, name: String, destName: String, expectedAt: String) =
+        NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("$name hasn't reached $destName")
+            .setContentText("Expected by $expectedAt and their phone isn't updating. Try calling them.")
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setContentIntent(openApp(context))
+            .setAutoCancel(true)
             .build()
 
     fun notify(context: Context, id: Int, notification: android.app.Notification) {

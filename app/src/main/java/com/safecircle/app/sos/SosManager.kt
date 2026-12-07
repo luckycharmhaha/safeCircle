@@ -36,7 +36,8 @@ class SosManager(
     private val alerts: AlertRepository,
 ) {
 
-    suspend fun trigger(type: AlertType, confidence: Float = 1f): SosResult {
+    /** [extra] is added to the SMS, e.g. "Was going to Home, expected by 10:40 PM." */
+    suspend fun trigger(type: AlertType, confidence: Float = 1f, extra: String? = null): SosResult {
         val user = auth.currentUser ?: return SosResult(0, 0, false)
         val name = auth.displayName
         val location = if (hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) locations.currentLocation() else null
@@ -44,6 +45,7 @@ class SosManager(
         val mapsLink = location?.let { "https://maps.google.com/?q=${it.latitude},${it.longitude}" }
         val message = buildString {
             append("SOS from $name via SafeCircle: ${type.label}. I may be in danger.")
+            if (extra != null) append(" ").append(extra)
             append(if (mapsLink != null) " My location: $mapsLink" else " Location unavailable.")
         }
 

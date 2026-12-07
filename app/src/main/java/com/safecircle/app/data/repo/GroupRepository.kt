@@ -81,6 +81,19 @@ class GroupRepository(private val db: FirebaseFirestore) {
         awaitClose { reg.remove() }
     }
 
+    /** Members of a circle who are on a journey right now (for the "hasn't arrived" check). */
+    fun journeys(groupId: String): Flow<List<MemberLocation>> = callbackFlow {
+        val reg = groups.document(groupId).collection("locations")
+            .whereGreaterThan("journey.expectedBy", 0)
+            .addSnapshotListener { snap, err ->
+                if (err != null) { close(err); return@addSnapshotListener }
+                trySend(snap?.documents.orEmpty().mapNotNull {
+                    it.toObject(MemberLocation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                })
+            }
+        awaitClose { reg.remove() }
+    }
+
     private suspend fun addToUser(uid: String, groupId: String) {
         db.collection("users").document(uid)
             .set(mapOf("groupIds" to FieldValue.arrayUnion(groupId)), SetOptions.merge())

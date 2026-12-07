@@ -13,7 +13,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material3.Card
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,12 +42,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.firebase.Timestamp
+import com.safecircle.app.data.Geo
+import com.safecircle.app.data.JourneyRules
 import com.safecircle.app.data.model.MemberLocation
 import com.safecircle.app.data.model.MemberStatus
 import com.safecircle.app.ui.appContainer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -68,6 +76,7 @@ import org.maplibre.geojson.Point
  * Members are drawn as dots from a GeoJSON source: violet = live, orange = still sharing but no
  * update for 3+ min, faded grey = stopped sharing (last known spot), red = SOS.
  * While sharing, a line in the same colour shows the member's recent path (their "trail").
+ * On a journey, a white flag dot marks the destination, joined to the member by a dashed line.
  */
 private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 private const val SOURCE_ID = "members"
@@ -75,6 +84,11 @@ private const val DOTS_LAYER = "member-dots"
 private const val NAMES_LAYER = "member-names"
 private const val TRAILS_SOURCE_ID = "trails"
 private const val TRAILS_LAYER = "member-trails"
+private const val DEST_SOURCE_ID = "destinations"
+private const val DEST_LINES_SOURCE_ID = "destination-lines"
+private const val DEST_DOTS_LAYER = "destination-dots"
+private const val DEST_NAMES_LAYER = "destination-names"
+private const val DEST_LINES_LAYER = "destination-lines"
 private val VIOLET = 0xFF7E57C2.toInt()
 private val ORANGE = 0xFFFB8C00.toInt()
 private val GREY = 0xFF9E9E9E.toInt()
@@ -95,9 +109,14 @@ fun MapScreen(initialGroupId: String?) {
     }
     val members by membersFlow.collectAsState(initial = emptyList())
 
-    // Re-check every 15 s, so a dot changes colour even when no new data arrives.
+    val myJourney by c.journeys.active.collectAsState()
+    val journeyCheck by c.journeys.check.collectAsState()
+    val places by c.places.places.collectAsState()
+
+    // Re-check every 15 s, so a dot changes colour even when no new data arrives
+    // (every second while "Are you OK?" counts down).
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(15_000) } }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(if (journeyCheck != null) 1_000 else 15_000) } }
     val context = LocalContext.current
     val onMap = members.filter { it.lat != null && it.lng != null }
     // Members with no position at all (e.g. stopped before positions were kept) are only listed.
@@ -108,10 +127,26 @@ fun MapScreen(initialGroupId: String?) {
     var tappedUid by remember { mutableStateOf<String?>(null) }
     var followUid by rememberSaveable { mutableStateOf<String?>(null) }
 
+    // Journey set-up: "Where are you going?" -> (maybe "choose on the map") -> "Start journey".
+    var askDestination by remember { mutableStateOf(false) }
+    var pickingOnMap by remember { mutableStateOf(false) }
+    var setupDest by remember { mutableStateOf<Destination?>(null) }
+    var myPos by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(askDestination, setupDest) {
+        if (askDestination || setupDest != null) {
+            c.locations.currentLocation()?.let { myPos = it.latitude to it.longitude }
+        }
+    }
+    LaunchedEffect(message) { if (message != null) { delay(5_000); message = null } }
+
     // Redraw the dots whenever a member moves, changes state, or goes quiet.
     LaunchedEffect(style, onMap, now) {
         style?.getSourceAs<GeoJsonSource>(SOURCE_ID)?.setGeoJson(onMap.toFeatures(now) { clockTime(context, it) })
         style?.getSourceAs<GeoJsonSource>(TRAILS_SOURCE_ID)?.setGeoJson(onMap.toTrailFeatures(now))
+        style?.getSourceAs<GeoJsonSource>(DEST_SOURCE_ID)?.setGeoJson(members.toDestinationFeatures(now) { clock(context, it) })
+        style?.getSourceAs<GeoJsonSource>(DEST_LINES_SOURCE_ID)?.setGeoJson(onMap.toDestinationLines(now))
     }
 
     // Jump to a member once when a circle's data first arrives (SOS first, then live, then anyone),
@@ -143,6 +178,13 @@ fun MapScreen(initialGroupId: String?) {
             onReady = { m, s -> map = m; style = s },
             onMemberTap = { tappedUid = it },
             onUserMovedMap = { followUid = null },
+            // Press and hold: "start a journey to here" (also without "Choose on the map" first).
+            onLongPress = { lat, lng ->
+                if (myJourney == null) {
+                    pickingOnMap = false
+                    setupDest = Destination("", lat, lng)
+                }
+            },
         )
         Column(Modifier.align(Alignment.TopCenter).padding(8.dp)) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -152,18 +194,69 @@ fun MapScreen(initialGroupId: String?) {
             }
             if (groups.isEmpty()) Text("Join or create a circle to see members here.")
             if (noPosition.isNotEmpty()) StoppedList(noPosition, myUid = uid, Modifier.padding(top = 4.dp))
+            if (pickingOnMap) PickOnMapBanner(Modifier.padding(top = 4.dp)) { pickingOnMap = false }
+            message?.let { msg ->
+                Card(Modifier.fillMaxWidth().padding(top = 4.dp)) { Text(msg, Modifier.padding(12.dp)) }
+            }
         }
-        val tapped = onMap.firstOrNull { it.uid == tappedUid }
-        if (tapped != null) {
-            MemberCard(
-                tapped, now, following = tapped.uid == followUid,
-                onFollow = { followUid = if (followUid == tapped.uid) null else tapped.uid },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
-                onClose = { tappedUid = null },
-            )
-        } else if (followed != null) {
-            FollowingBar(followed.name, Modifier.align(Alignment.BottomCenter).padding(12.dp)) { followUid = null }
+        Column(Modifier.align(Alignment.BottomCenter).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val tapped = onMap.firstOrNull { it.uid == tappedUid }
+            if (tapped != null) {
+                MemberCard(
+                    tapped, now, following = tapped.uid == followUid,
+                    onFollow = { followUid = if (followUid == tapped.uid) null else tapped.uid },
+                    modifier = Modifier,
+                    onClose = { tappedUid = null },
+                )
+            } else if (followed != null) {
+                FollowingBar(followed.name, Modifier) { followUid = null }
+            }
+            val j = myJourney
+            if (j != null) {
+                val me = onMap.firstOrNull { it.uid == uid }
+                val left = me?.let { Geo.distanceMeters(it.lat!!, it.lng!!, j.destLat, j.destLng) }
+                JourneyBar(
+                    j, journeyCheck, left, now,
+                    onImOk = { scope.launch { c.journeys.answerOk() } },
+                    onExtend = { scope.launch { c.journeys.extend() } },
+                    onEnd = { scope.launch { c.journeys.cancel() } },
+                )
+            } else if (!pickingOnMap) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    ExtendedFloatingActionButton(
+                        onClick = { askDestination = true },
+                        icon = { Icon(Icons.Filled.Flag, null) },
+                        text = { Text("Start journey") },
+                    )
+                }
+            }
         }
+    }
+
+    if (askDestination) {
+        DestinationDialog(
+            places = places, nearLat = myPos?.first, nearLng = myPos?.second,
+            onChosen = { askDestination = false; setupDest = it },
+            onPickOnMap = { askDestination = false; pickingOnMap = true; message = null },
+            onDeletePlace = { c.places.remove(it.id) },
+            onDismiss = { askDestination = false },
+        )
+    }
+    setupDest?.let { dest ->
+        JourneySetupDialog(
+            dest = dest,
+            distanceM = myPos?.let { Geo.distanceMeters(it.first, it.second, dest.lat, dest.lng) },
+            onStart = { name, minutes, save ->
+                setupDest = null
+                if (save) c.places.add(name, dest.lat, dest.lng)
+                scope.launch {
+                    val ok = c.journeys.start(name, dest.lat, dest.lng, minutes)
+                    message = if (ok) "Journey started. Your circle can see where you're going."
+                        else "Allow location first: turn on Guardian mode on the Home tab."
+                }
+            },
+            onDismiss = { setupDest = null },
+        )
     }
 }
 
@@ -174,10 +267,11 @@ private fun MapLibreView(
     onReady: (MapLibreMap, Style) -> Unit,
     onMemberTap: (String?) -> Unit,
     onUserMovedMap: () -> Unit,
+    onLongPress: (Double, Double) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val mapView = remember { createMapView(context, onReady, onMemberTap, onUserMovedMap) }
+    val mapView = remember { createMapView(context, onReady, onMemberTap, onUserMovedMap, onLongPress) }
 
     DisposableEffect(lifecycle, mapView) {
         val observer = LifecycleEventObserver { _, event ->
@@ -206,6 +300,7 @@ private fun createMapView(
     onReady: (MapLibreMap, Style) -> Unit,
     onMemberTap: (String?) -> Unit,
     onUserMovedMap: () -> Unit,
+    onLongPress: (Double, Double) -> Unit,
 ): MapView {
     MapLibre.getInstance(context.applicationContext)
     return MapView(context).apply {
@@ -223,6 +318,7 @@ private fun createMapView(
             map.addOnCameraMoveStartedListener { reason ->
                 if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) onUserMovedMap()
             }
+            map.addOnMapLongClickListener { point -> onLongPress(point.latitude, point.longitude); true }
             map.addOnMapClickListener { point ->
                 // Look for a member dot within ~24 px of the tap, so small dots are easy to hit.
                 val p = map.projection.toScreenLocation(point)
@@ -250,6 +346,41 @@ private fun addMemberLayers(style: Style) {
                     Expression.stop("stale", Expression.color(ORANGE)),
                 )
             ),
+        )
+    )
+    style.addSource(GeoJsonSource(DEST_LINES_SOURCE_ID))
+    style.addLayer(
+        LineLayer(DEST_LINES_LAYER, DEST_LINES_SOURCE_ID).withProperties(
+            PropertyFactory.lineWidth(2f),
+            PropertyFactory.lineColor(Color.DKGRAY),
+            PropertyFactory.lineOpacity(0.6f),
+            PropertyFactory.lineDasharray(arrayOf(2f, 2f)),
+        )
+    )
+    style.addSource(GeoJsonSource(DEST_SOURCE_ID))
+    style.addLayer(
+        CircleLayer(DEST_DOTS_LAYER, DEST_SOURCE_ID).withProperties(
+            PropertyFactory.circleRadius(7f),
+            PropertyFactory.circleColor(Color.WHITE),
+            PropertyFactory.circleStrokeWidth(3f),
+            PropertyFactory.circleStrokeColor(
+                Expression.switchCase(Expression.toBool(Expression.get("late")), Expression.color(Color.RED), Expression.color(Color.DKGRAY))
+            ),
+        )
+    )
+    style.addLayer(
+        SymbolLayer(DEST_NAMES_LAYER, DEST_SOURCE_ID).withProperties(
+            PropertyFactory.textField(Expression.get("label")),
+            PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+            PropertyFactory.textSize(12f),
+            PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+            PropertyFactory.textOffset(arrayOf(0f, 1.0f)),
+            PropertyFactory.textColor(
+                Expression.switchCase(Expression.toBool(Expression.get("late")), Expression.color(Color.RED), Expression.color(Color.DKGRAY))
+            ),
+            PropertyFactory.textHaloColor(Color.WHITE),
+            PropertyFactory.textHaloWidth(1.5f),
+            PropertyFactory.textAllowOverlap(true),
         )
     )
     style.addSource(GeoJsonSource(SOURCE_ID))
@@ -333,6 +464,25 @@ private fun List<MemberLocation>.toTrailFeatures(now: Long): FeatureCollection =
         }
     })
 
+/** A flag dot at each journey's destination: "Asha → Home · by 10:40 PM" (red when late). */
+private fun List<MemberLocation>.toDestinationFeatures(now: Long, clock: (Long) -> String): FeatureCollection =
+    FeatureCollection.fromFeatures(mapNotNull { m ->
+        val j = m.journey ?: return@mapNotNull null
+        val late = JourneyRules.isLate(j.expectedBy, now)
+        Feature.fromGeometry(Point.fromLngLat(j.destLng, j.destLat)).apply {
+            addStringProperty("label", "${m.name} → ${j.destName} · " + if (late) "LATE" else "by ${clock(j.expectedBy)}")
+            addBooleanProperty("late", late)
+        }
+    })
+
+/** Dashed line from each travelling member to their destination. */
+private fun List<MemberLocation>.toDestinationLines(now: Long): FeatureCollection =
+    FeatureCollection.fromFeatures(mapNotNull { m ->
+        val j = m.journey ?: return@mapNotNull null
+        if (m.status(now) == MemberStatus.STOPPED) return@mapNotNull null
+        Feature.fromGeometry(LineString.fromLngLats(listOf(Point.fromLngLat(m.lng!!, m.lat!!), Point.fromLngLat(j.destLng, j.destLat))))
+    })
+
 private fun ago(t: Timestamp?, now: Long): String =
     t?.let { DateUtils.getRelativeTimeSpanString(it.toDate().time, now, DateUtils.MINUTE_IN_MILLIS).toString() } ?: "just now"
 
@@ -387,6 +537,13 @@ private fun MemberCard(
                     color = if (m.sos) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 )
                 Text(detail, style = MaterialTheme.typography.bodySmall)
+                m.journey?.let { j ->
+                    Text(
+                        "Going to ${j.destName} · expected by ${clock(context, j.expectedBy)}" +
+                            if (JourneyRules.isLate(j.expectedBy, now)) " (late)" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
             if (status != MemberStatus.STOPPED) {
                 TextButton(onClick = onFollow) { Text(if (following) "Unfollow" else "Follow") }

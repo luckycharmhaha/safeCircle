@@ -245,6 +245,38 @@ Phone-tested ✅: dialog, countdown, +30 min, stop / share again.
 - Map: trail LineLayer under the dots (same colours); Follow/Unfollow on the member card, "Following X · Stop" bar;
   a finger drag stops following. Auto-centre now only once per circle + when someone goes into SOS.
 
+- **Committed** as `3f03a38`.
+
+### Phase 3: journey mode (53 unit tests pass; phone-tested ✅ incl. "Are you OK?" in test mode)
+User chose: all three ways to pick a destination; unanswered check = circle alert + SMS (Test mode applies).
+- `data/Journey.kt`: `JourneyRules` (arrived <= 150 m; late = 10 min after expected; stuck = < 50 m movement
+  for 15 min, or no GPS for 15 min; 2 min to answer "Are you OK?"; "I'm OK" when late = +15 min;
+  circle members warn 5 min after the traveller's own check; suggested time = distance × 1.4 at 15 km/h + 5 min)
+  + `StillnessTracker`.
+- `data/JourneyManager.kt` (AppContainer `journeys`): start / extend / answerOk / arrived / cancel / abandon.
+  Journey sets sharing to "until I stop" and puts the old timer back afterwards (`LocationSharing.restore`).
+  Starts Guardian mode if it was off. `journey` map in the location doc (destName, destLat/Lng, startedAt, expectedBy).
+- `data/SavedPlaces.kt`: Home/Hostel/... stored ONLY on the phone (SharedPreferences JSON).
+- `data/PlaceSearch.kt`: Nominatim (OSM) search, only on the search button (their policy: no type-ahead, 1 req/s,
+  User-Agent "SafeCircle-Android/0.2").
+- `GuardianService`: arrival on each GPS fix -> ARRIVED alert ("X arrived safely") + own notification;
+  timer tick -> late/stuck -> "Are you OK?" notification with "I'm OK" -> no answer -> `sos.trigger(JOURNEY_LATE /
+  JOURNEY_STUCK, extra = "Was going to Home, expected by 10:40 PM.")`; `watchCircleJourneys`: other members'
+  overdue journeys when their phone is quiet (only works while THIS phone's Guardian mode is on).
+- Map: "Start journey" button -> "Where are you going?" (saved places / search / choose on map) -> "Start journey"
+  (name, I'll be there in…, save as place). Long-press anywhere also starts the setup. Journey bar (expected time,
+  distance to go, I'm OK / +15 min / End journey). White destination dot + dashed line + "Asha → Home · by 10:40 PM".
+- Limitation (no Cloud Functions = no paid plan): if the traveller's phone dies and nobody in the circle has
+  Guardian mode on, nobody is warned.
+
+### Phone test checklist (phase 3)
+1. Start journey -> choose on map (long-press ~500 m+ away) -> 10 min -> save as "Test" -> Start.
+2. Map: destination dot + dashed line + journey bar. Home tab: "On a journey to Test".
+3. "+15 min", "End journey" (sharing goes back to the earlier timer / stops).
+4. Start again with the saved place (one tap) and walk there -> "You arrived" + "arrived safely" alert.
+5. Late check: start with 10 min, wait 20 min -> "Are you OK?" -> I'm OK. Then again, don't answer -> TEST MODE notification.
+6. Search: "India Gate" (or a nearby place).
+
 ## Session 1: to-do list (kept for reference)
 
 ### To-do / next session

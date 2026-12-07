@@ -35,6 +35,11 @@ class LocationSharing {
 
     fun stop() { _until.value = null }
 
+    /** Puts back an earlier end time (used when a journey ends). Past or null = not sharing. */
+    fun restore(until: Long?, now: Long = System.currentTimeMillis()) {
+        _until.value = until?.takeIf { it > now }
+    }
+
     fun setSos(on: Boolean) { _sos.value = on }
 
     companion object {

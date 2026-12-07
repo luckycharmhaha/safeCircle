@@ -13,6 +13,7 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import com.safecircle.app.data.Journey
 import com.safecircle.app.data.LocationSharing
 import com.safecircle.app.data.model.TrailPoint
 import kotlinx.coroutines.channels.awaitClose
@@ -103,6 +104,22 @@ class LocationRepository(context: Context, private val db: FirebaseFirestore) {
         val batch = db.batch()
         groupIds.forEach { gid ->
             batch.set(db.collection("groups").document(gid).collection("locations").document(uid), data, SetOptions.merge())
+        }
+        batch.commit()
+    }
+
+    /** Shows the journey (destination + expected time) to the circles, or removes it when [journey] is null. */
+    fun setJourney(uid: String, groupIds: List<String>, journey: Journey?) {
+        if (groupIds.isEmpty()) return
+        val value: Any = journey?.let {
+            mapOf(
+                "destName" to it.destName, "destLat" to it.destLat, "destLng" to it.destLng,
+                "startedAt" to it.startedAt, "expectedBy" to it.expectedBy,
+            )
+        } ?: FieldValue.delete()
+        val batch = db.batch()
+        groupIds.forEach { gid ->
+            batch.set(db.collection("groups").document(gid).collection("locations").document(uid), mapOf("journey" to value), SetOptions.merge())
         }
         batch.commit()
     }

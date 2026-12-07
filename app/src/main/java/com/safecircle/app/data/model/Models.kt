@@ -41,6 +41,8 @@ data class MemberLocation(
     val updatedAt: Timestamp? = null,
     /** Recent path while sharing, oldest first. Cleared when sharing stops. */
     val trail: List<TrailPoint> = emptyList(),
+    /** Set while the member is on a journey ("track me home"). */
+    val journey: JourneyInfo? = null,
 ) {
     /** How the map shows this member at time [now] (epoch ms). */
     fun status(now: Long): MemberStatus {
@@ -66,6 +68,15 @@ data class MemberLocation(
 }
 
 enum class MemberStatus { LIVE, STALE, SOS, STOPPED }
+
+/** A member's journey as the circle sees it (see data/Journey.kt for the phone's own copy). */
+data class JourneyInfo(
+    val destName: String = "",
+    val destLat: Double = 0.0,
+    val destLng: Double = 0.0,
+    val startedAt: Long = 0L,
+    val expectedBy: Long = 0L,
+)
 
 /** One point of a member's trail. [t] = when it was recorded (epoch ms). */
 data class TrailPoint(
@@ -101,4 +112,10 @@ enum class AlertType(val label: String) {
     FALL("Hard fall detected"),
     STRUGGLE("Violent shaking / struggle detected"),
     SAFE("Marked safe"),
+    ARRIVED("Arrived safely"),
+    JOURNEY_LATE("Didn't arrive on time"),
+    JOURNEY_STUCK("Stopped moving during a journey");
+
+    /** "Safe" and "arrived" are good news: shown in green, not as an alarm. */
+    val isGoodNews: Boolean get() = this == SAFE || this == ARRIVED
 }

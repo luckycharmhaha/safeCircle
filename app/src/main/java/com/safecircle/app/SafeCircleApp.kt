@@ -4,7 +4,9 @@ import android.app.Application
 import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.safecircle.app.data.JourneyManager
 import com.safecircle.app.data.LocationSharing
+import com.safecircle.app.data.SavedPlaces
 import com.safecircle.app.data.Settings
 import com.safecircle.app.data.repo.AlertRepository
 import com.safecircle.app.data.repo.AuthRepository
@@ -41,4 +43,6 @@ class AppContainer(context: Context) {
     val locations = LocationRepository(context, firestore)
     val sharing = LocationSharing()
     val sos = SosManager(context, auth, groups, locations, sharing, contacts, alerts)
+    val places = SavedPlaces(context)
+    val journeys = JourneyManager(context, auth, groups, locations, sharing, alerts)
 }

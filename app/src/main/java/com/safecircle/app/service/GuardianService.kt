@@ -7,15 +7,21 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.text.format.DateUtils
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.google.firebase.Timestamp
 import com.safecircle.app.SafeCircleApp
 import com.safecircle.app.data.Geo
+import com.safecircle.app.data.Journey
+import com.safecircle.app.data.JourneyProblem
+import com.safecircle.app.data.JourneyRules
 import com.safecircle.app.data.LocationSharing
+import com.safecircle.app.data.StillnessTracker
 import com.safecircle.app.data.Trail
 import com.safecircle.app.data.model.TrailPoint
 import com.safecircle.app.data.model.AlertType
+import com.safecircle.app.data.model.MemberStatus
 import com.safecircle.app.ml.MotionDetector
 import com.safecircle.app.ml.MotionEvent
 import com.safecircle.app.ml.ScreamDetector
@@ -26,6 +32,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +42,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -63,6 +71,9 @@ class GuardianService : Service() {
     @Volatile private var groupIds = emptyList<String>()
     @Volatile private var sharingNow = false
     @Volatile private var trail = emptyList<TrailPoint>()
+    private val stillness = StillnessTracker()
+    @Volatile private var lastJourneyStart: Long? = null
+    @Volatile private var arrivingFor: Long? = null
     private val startedAt = Timestamp.now()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -73,6 +84,13 @@ class GuardianService : Service() {
             ACTION_CANCEL_SOS -> { cancelPendingSos(); return START_STICKY }
             ACTION_EXTEND_SHARING -> { if (started) container.sharing.extend() else stopSelf(); return START_STICKY }
             ACTION_STOP_SHARING -> { if (started) container.sharing.stop() else stopSelf(); return START_STICKY }
+            ACTION_JOURNEY_OK -> {
+                if (started) scope.launch {
+                    if (container.journeys.answerOk() == JourneyProblem.STUCK) stillness.reset(System.currentTimeMillis())
+                    Notifications.cancel(this@GuardianService, Notifications.ID_JOURNEY)
+                } else stopSelf()
+                return START_STICKY
+            }
         }
         if (!started) startGuardian()
         return START_STICKY
@@ -90,7 +108,7 @@ class GuardianService : Service() {
         var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         if (useMic) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         val sharing = container.sharing
-        val detail = guardianDetail(sharing.until.value, sharing.sos.value, System.currentTimeMillis())
+        val detail = guardianDetail(sharing.until.value, sharing.sos.value, container.journeys.active.value, System.currentTimeMillis())
         try {
             ServiceCompat.startForeground(this, Notifications.ID_GUARDIAN, Notifications.guardian(this, detail), type)
         } catch (e: Exception) {
@@ -129,6 +147,9 @@ class GuardianService : Service() {
         // 1b. The timer: warn 5 min before the end, stop at the end, keep the notification's countdown fresh.
         scope.launch { runSharingTimer() }
 
+        // 1c. Circle members' journeys: warn if someone is overdue and their phone went quiet.
+        scope.launch { watchCircleJourneys(uid, groupIdsFlow) }
+
         // 2. AI detectors.
         if (useMic) {
             screamDetector = ScreamDetector(this) { label, score -> onDanger(AlertType.SCREAM, score, label) }
@@ -156,6 +177,7 @@ class GuardianService : Service() {
         container.locations.updates().collect { loc ->
             val now = System.currentTimeMillis()
             trail = Trail.add(trail, loc.latitude, loc.longitude, loc.accuracy, now)
+            onJourneyFix(loc.latitude, loc.longitude, now)
             val ids = groupIds
             if (ids.isNotEmpty() && Geo.shouldPublish(lastLat, lastLng, lastSentAt, loc.latitude, loc.longitude, now)) {
                 container.locations.publish(uid, name, ids, loc, until = until, trail = trail)
@@ -169,8 +191,9 @@ class GuardianService : Service() {
         val ticker = flow { while (true) { emit(Unit); delay(15_000) } }
         var warned = false
         var lastUntil: Long? = null
-        combine(sharing.until, sharing.sos, ticker) { until, sos, _ -> until to sos }.collect { (until, sos) ->
+        combine(sharing.until, sharing.sos, container.journeys.active, ticker) { until, sos, _, _ -> until to sos }.collect { (until, sos) ->
             val now = System.currentTimeMillis()
+            checkJourney(now)
             if (until != lastUntil) {
                 // Started again or extended: a fresh timer, and old "ends soon"/"ended" messages are out of date.
                 lastUntil = until
@@ -189,23 +212,122 @@ class GuardianService : Service() {
                 }
             }
             val until2 = sharing.until.value
-            val canChange = !sos && LocationSharing.isSharing(until2, false, now)
+            val journey = container.journeys.active.value
+            // During an SOS or a journey, sharing can't be changed from the notification.
+            val canChange = !sos && journey == null && LocationSharing.isSharing(until2, false, now)
             Notifications.notify(
                 this, Notifications.ID_GUARDIAN,
-                Notifications.guardian(this, guardianDetail(until2, sos, now), canChangeSharing = canChange),
+                Notifications.guardian(this, guardianDetail(until2, sos, journey, now), canChangeSharing = canChange),
             )
         }
     }
 
-    private fun guardianDetail(until: Long?, sos: Boolean, now: Long): String {
+    private fun guardianDetail(until: Long?, sos: Boolean, journey: Journey?, now: Long): String {
         val sharingText = when {
             sos -> "SOS: sharing location until you're safe"
+            journey != null -> "Journey to ${journey.destName} · sharing until you arrive"
             until == LocationSharing.FOREVER -> "Sharing location"
             until != null && until > now -> "Sharing location · ${LocationSharing.remainingText(until, now)}"
             else -> "Location not shared"
         }
         return listOfNotNull(sharingText, "listening for distress".takeIf { useMic }, "motion detection".takeIf { useMotion })
             .joinToString(" · ")
+    }
+
+    /** Each GPS fix during a journey: remember movement (for "stuck") and notice arrival. */
+    private fun onJourneyFix(lat: Double, lng: Double, now: Long) {
+        val j = container.journeys.active.value ?: return
+        stillness.update(lat, lng, now)
+        if (!JourneyRules.hasArrived(j, lat, lng) || arrivingFor == j.startedAt) return
+        arrivingFor = j.startedAt // two quick fixes must not announce the arrival twice
+        scope.launch {
+            container.journeys.arrived()
+            Notifications.cancel(this@GuardianService, Notifications.ID_JOURNEY)
+            Notifications.notify(this@GuardianService, Notifications.ID_JOURNEY, Notifications.journeyArrived(this@GuardianService, j.destName))
+        }
+    }
+
+    /** Every timer tick during a journey: late? stuck? Ask "Are you OK?", and raise the alarm if unanswered. */
+    private suspend fun checkJourney(now: Long) {
+        val journeys = container.journeys
+        val j = journeys.active.value
+        if (j == null) { lastJourneyStart = null; return }
+        if (j.startedAt != lastJourneyStart) { lastJourneyStart = j.startedAt; stillness.reset(now) }
+
+        val check = journeys.check.value
+        if (check != null) {
+            if (now >= check.deadline) {
+                Notifications.cancel(this, Notifications.ID_JOURNEY)
+                raiseJourneyAlarm(j, check.problem)
+            } else {
+                val secondsLeft = (check.deadline - now + 999) / 1000
+                Notifications.notify(this, Notifications.ID_JOURNEY, Notifications.journeyCheck(this, check.problem == JourneyProblem.LATE, j.destName, secondsLeft))
+            }
+            return
+        }
+        if (j.alarmed) return
+        val problem = when {
+            JourneyRules.isLate(j.expectedBy, now) -> JourneyProblem.LATE
+            stillness.isStuck(now) -> JourneyProblem.STUCK
+            else -> return
+        }
+        journeys.startCheck(problem, now)
+        Notifications.notify(
+            this, Notifications.ID_JOURNEY,
+            Notifications.journeyCheck(this, problem == JourneyProblem.LATE, j.destName, JourneyRules.CHECK_RESPONSE_MS / 1000),
+        )
+    }
+
+    /** No answer to "Are you OK?": like an automatic SOS (circle alert + SMS), and Test mode applies. */
+    private suspend fun raiseJourneyAlarm(j: Journey, problem: JourneyProblem) {
+        container.journeys.markAlarmed()
+        val type = if (problem == JourneyProblem.LATE) AlertType.JOURNEY_LATE else AlertType.JOURNEY_STUCK
+        val expected = DateUtils.formatDateTime(this, j.expectedBy, DateUtils.FORMAT_SHOW_TIME)
+        val extra = "Was going to ${j.destName}, expected by $expected."
+        if (container.settings.testMode.value) {
+            Notifications.notify(
+                this, Notifications.ID_SOS_SENT,
+                Notifications.testAlert(this, "Would have sent: ${type.label}. $extra No answer to \"Are you OK?\"."),
+            )
+            return
+        }
+        lastSosAt = System.currentTimeMillis()
+        val result = container.sos.trigger(type, 1f, extra)
+        Notifications.notify(
+            this, Notifications.ID_SOS_SENT,
+            Notifications.sosSent(this, "SMS to ${result.smsSent} contact(s), ${result.circlesNotified} circle(s) alerted."),
+        )
+    }
+
+    /**
+     * On this phone, for OTHER members: someone's journey is well past its expected time and
+     * their phone isn't updating (dead battery, no signal, switched off). Their own phone can't
+     * warn anyone then, so we do. Works only while this phone's Guardian mode is on.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun watchCircleJourneys(uid: String, groupIds: Flow<List<String>>) {
+        val warned = HashSet<String>()
+        val ticker = flow { while (true) { emit(Unit); delay(30_000) } }
+        groupIds.flatMapLatest { ids ->
+            if (ids.isEmpty()) flowOf(emptyList())
+            else combine(ids.map { id -> container.groups.journeys(id).catch { emit(emptyList()) } }) { lists -> lists.flatMap { it } }
+        }
+            .combine(ticker) { members, _ -> members }
+            .catch { }
+            .collect { members ->
+                val now = System.currentTimeMillis()
+                members.forEach { m ->
+                    val j = m.journey ?: return@forEach
+                    val key = "${m.uid}:${j.startedAt}:${j.expectedBy}"
+                    if (m.uid == uid || key in warned || !JourneyRules.isOverdueForWatchers(j.expectedBy, now)) return@forEach
+                    // A phone that's still updating (or already sent an SOS) handles it itself.
+                    val status = m.status(now)
+                    if (status == MemberStatus.LIVE || status == MemberStatus.SOS) return@forEach
+                    warned += key
+                    val expected = DateUtils.formatDateTime(this, j.expectedBy, DateUtils.FORMAT_SHOW_TIME)
+                    Notifications.notify(this, key.hashCode(), Notifications.journeyOverdue(this, m.name, j.destName, expected))
+                }
+            }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -261,9 +383,11 @@ class GuardianService : Service() {
     override fun onDestroy() {
         scope.cancel() // first, so the timer loop can't re-post the notification after this
         // Guardian off = sharing off (the circle keeps a faded "stopped sharing" dot at the last position).
+        myUid?.let { container.journeys.abandon(it, groupIds) }
         if (sharingNow) myUid?.let { container.locations.stopSharing(it, groupIds) }
         container.sharing.stop()
         Notifications.cancel(this, Notifications.ID_SHARING)
+        Notifications.cancel(this, Notifications.ID_JOURNEY)
         screamDetector?.stop()
         motionDetector?.stop()
         Notifications.cancel(this, Notifications.ID_COUNTDOWN)
@@ -278,6 +402,7 @@ class GuardianService : Service() {
         const val ACTION_CANCEL_SOS = "com.safecircle.app.CANCEL_SOS"
         const val ACTION_EXTEND_SHARING = "com.safecircle.app.EXTEND_SHARING"
         const val ACTION_STOP_SHARING = "com.safecircle.app.STOP_SHARING"
+        const val ACTION_JOURNEY_OK = "com.safecircle.app.JOURNEY_OK"
         private const val COUNTDOWN_SECONDS = 10
         private const val SOS_COOLDOWN_MS = 2 * 60_000L
 
