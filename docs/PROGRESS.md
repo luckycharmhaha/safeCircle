@@ -277,6 +277,14 @@ User chose: all three ways to pick a destination; unanswered check = circle aler
 5. Late check: start with 10 min, wait 20 min -> "Are you OK?" -> I'm OK. Then again, don't answer -> TEST MODE notification.
 6. Search: "India Gate" (or a nearby place).
 
+- **Committed** as `2085642`; all 3 map commits pushed to GitHub.
+
+### Release v0.2.0 (8 Dec 2026)
+- `versionName` 0.2.0 / `versionCode` 2. APK now ARM only (`ndk.abiFilters` arm64-v8a + armeabi-v7a):
+  110 MB -> 70 MB. For an x86 emulator, add "x86_64" temporarily.
+- Still the debug build (debug keystore = the SHA-256 in `assetlinks.json`, so invite links keep working).
+- APK copied to `Downloads\SafeCircle.apk`; release made in the browser (tag v0.2.0).
+
 ## Session 1: to-do list (kept for reference)
 
 ### To-do / next session

@@ -13,8 +13,14 @@ android {
         applicationId = "com.safecircle.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+
+        // Only ARM: what real phones use. The x86 map libraries (for laptop emulators) added
+        // ~38 MB to the APK. To run on an x86 emulator, add "x86_64" here temporarily.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
