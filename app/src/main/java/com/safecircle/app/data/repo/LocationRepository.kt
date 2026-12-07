@@ -9,14 +9,17 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import com.safecircle.app.data.LocationSharing
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Date
 
 /**
  * Wraps Google's Fused Location Provider (blends GPS, Wi-Fi and cell for accuracy vs. battery)
@@ -33,9 +36,9 @@ class LocationRepository(context: Context, private val db: FirebaseFirestore) {
 
     @SuppressLint("MissingPermission")
     fun updates(intervalMs: Long = 10_000): Flow<Location> = callbackFlow {
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMs)
-            .setMinUpdateDistanceMeters(5f)
-            .build()
+        // No minimum distance: the caller decides what to send (see Geo.shouldPublish), so a
+        // phone standing still still sends a heartbeat and doesn't look "gone quiet".
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMs).build()
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 result.lastLocation?.let { lastKnown = it; trySend(it) }
@@ -55,18 +58,45 @@ class LocationRepository(context: Context, private val db: FirebaseFirestore) {
         return (fresh ?: runCatching { fused.lastLocation.await() }.getOrNull())?.also { lastKnown = it }
     }
 
-    /** Fire-and-forget write of this user's position into each circle. */
-    fun publish(uid: String, name: String, groupIds: List<String>, location: Location, sos: Boolean? = null) {
+    /**
+     * Fire-and-forget write of this user's position into each circle.
+     * [until] is LocationSharing's end time: null or FOREVER = no end ("until I stop", or an SOS).
+     */
+    fun publish(
+        uid: String, name: String, groupIds: List<String>, location: Location,
+        sos: Boolean? = null, until: Long? = null,
+    ) {
         if (groupIds.isEmpty()) return
-        val data = mutableMapOf<String, Any>(
+        val data = mutableMapOf<String, Any?>(
             "uid" to uid,
             "name" to name,
             "lat" to location.latitude,
             "lng" to location.longitude,
             "accuracy" to location.accuracy,
+            "sharing" to true,
+            "sharingUntil" to until?.takeIf { it != LocationSharing.FOREVER }?.let { Timestamp(Date(it)) },
+            "stoppedAt" to null,
             "updatedAt" to FieldValue.serverTimestamp(),
         )
         if (sos != null) data["sos"] = sos
+        val batch = db.batch()
+        groupIds.forEach { gid ->
+            batch.set(db.collection("groups").document(gid).collection("locations").document(uid), data, SetOptions.merge())
+        }
+        batch.commit()
+    }
+
+    /**
+     * Sharing ended. The last position stays, so the circle sees a faded dot
+     * "stopped sharing at <time>" where the user was last seen.
+     */
+    fun stopSharing(uid: String, groupIds: List<String>) {
+        if (groupIds.isEmpty()) return
+        val data = mapOf(
+            "sharing" to false,
+            "sharingUntil" to null,
+            "stoppedAt" to FieldValue.serverTimestamp(),
+        )
         val batch = db.batch()
         groupIds.forEach { gid ->
             batch.set(db.collection("groups").document(gid).collection("locations").document(uid), data, SetOptions.merge())

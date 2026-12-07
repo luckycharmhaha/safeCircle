@@ -23,15 +23,47 @@ data class Group(
     val memberIds: List<String> = emptyList(),
 )
 
+/**
+ * One member's position in a circle. When sharing stops the last position is kept and
+ * [stoppedAt] is set, so the map shows a faded dot "stopped sharing at 9:40 PM" there.
+ */
 data class MemberLocation(
     val uid: String = "",
     val name: String = "",
-    val lat: Double = 0.0,
-    val lng: Double = 0.0,
+    val lat: Double? = null,
+    val lng: Double? = null,
     val accuracy: Float = 0f,
     val sos: Boolean = false,
+    val sharing: Boolean = false,
+    /** When sharing is planned to end. null while sharing = "until I stop" (or during an SOS). */
+    val sharingUntil: Timestamp? = null,
+    val stoppedAt: Timestamp? = null,
     val updatedAt: Timestamp? = null,
-)
+) {
+    /** How the map shows this member at time [now] (epoch ms). */
+    fun status(now: Long): MemberStatus {
+        val hasPosition = lat != null && lng != null
+        // An SOS position is always shown, even if sharing stopped or the phone went quiet.
+        if (sos && hasPosition) return MemberStatus.SOS
+        if (!sharing || !hasPosition) return MemberStatus.STOPPED
+        // The timer ran out but the phone never said so (app killed, phone off).
+        if (sharingUntil != null && sharingUntil.toDate().time <= now) return MemberStatus.STOPPED
+        // updatedAt is null for a moment while our own write is still on its way: that's fresh.
+        val age = updatedAt?.let { now - it.toDate().time } ?: 0L
+        return if (age > STALE_AFTER_MS) MemberStatus.STALE else MemberStatus.LIVE
+    }
+
+    /** When sharing ended: the time the phone reported, else the planned end time. */
+    @get:Exclude
+    val endedAt: Timestamp? get() = stoppedAt ?: sharingUntil
+
+    companion object {
+        /** Phones send at least once a minute, so 3 minutes of silence means something is wrong. */
+        const val STALE_AFTER_MS = 3 * 60_000L
+    }
+}
+
+enum class MemberStatus { LIVE, STALE, SOS, STOPPED }
 
 data class Contact(
     val id: String = "",

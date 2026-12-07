@@ -1,5 +1,6 @@
 package com.safecircle.app.data.repo
 
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -71,7 +72,11 @@ class GroupRepository(private val db: FirebaseFirestore) {
     fun memberLocations(groupId: String): Flow<List<MemberLocation>> = callbackFlow {
         val reg = groups.document(groupId).collection("locations").addSnapshotListener { snap, err ->
             if (err != null) { close(err); return@addSnapshotListener }
-            trySend(snap?.documents.orEmpty().mapNotNull { it.toObject(MemberLocation::class.java) })
+            // ESTIMATE: a server timestamp that hasn't reached the server yet (e.g. offline) reads as the
+            // phone's own time instead of null, so "stopped sharing at <time>" works offline too.
+            trySend(snap?.documents.orEmpty().mapNotNull {
+                it.toObject(MemberLocation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            })
         }
         awaitClose { reg.remove() }
     }

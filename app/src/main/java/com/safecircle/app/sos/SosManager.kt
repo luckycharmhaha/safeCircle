@@ -8,12 +8,14 @@ import android.net.Uri
 import android.os.Build
 import android.telephony.SmsManager
 import androidx.core.content.ContextCompat
+import com.safecircle.app.data.LocationSharing
 import com.safecircle.app.data.model.AlertType
 import com.safecircle.app.data.repo.AlertRepository
 import com.safecircle.app.data.repo.AuthRepository
 import com.safecircle.app.data.repo.ContactRepository
 import com.safecircle.app.data.repo.GroupRepository
 import com.safecircle.app.data.repo.LocationRepository
+import com.safecircle.app.service.GuardianService
 import kotlinx.coroutines.withTimeoutOrNull
 
 data class SosResult(val smsSent: Int, val circlesNotified: Int, val hasLocation: Boolean)
@@ -29,6 +31,7 @@ class SosManager(
     private val auth: AuthRepository,
     private val groups: GroupRepository,
     private val locations: LocationRepository,
+    private val sharing: LocationSharing,
     private val contacts: ContactRepository,
     private val alerts: AlertRepository,
 ) {
@@ -53,8 +56,15 @@ class SosManager(
             runCatching { groups.myGroupIds(user.uid) }.getOrNull()
         }.orEmpty()
         alerts.create(groupIds, user.uid, name, type, confidence, location?.latitude, location?.longitude)
-        if (location != null) locations.publish(user.uid, name, groupIds, location, sos = true)
+        if (location != null) locations.publish(user.uid, name, groupIds, location, sos = true, until = LocationSharing.FOREVER)
         else locations.setSosFlag(user.uid, groupIds, true)
+
+        // Keep the location live (whatever the timer says) until the user taps "I'm safe".
+        // Guardian mode does the live sharing, so turn it on if it was off.
+        sharing.setSos(true)
+        if (!GuardianService.running.value && hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            runCatching { GuardianService.start(context) }
+        }
 
         return SosResult(smsSent = sent, circlesNotified = groupIds.size, hasLocation = location != null)
     }
@@ -63,6 +73,7 @@ class SosManager(
     suspend fun markSafe() {
         val user = auth.currentUser ?: return
         val groupIds = withTimeoutOrNull(4_000) { runCatching { groups.myGroupIds(user.uid) }.getOrNull() }.orEmpty()
+        sharing.setSos(false) // back to the normal timer; if it already ran out, sharing stops now
         locations.setSosFlag(user.uid, groupIds, false)
         alerts.create(groupIds, user.uid, auth.displayName, AlertType.SAFE, 1f, null, null)
     }

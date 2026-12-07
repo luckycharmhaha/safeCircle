@@ -19,10 +19,12 @@ import com.safecircle.app.data.model.AlertType
 object Notifications {
     const val CHANNEL_GUARDIAN = "guardian"
     const val CHANNEL_ALERTS = "alerts"
+    const val CHANNEL_SHARING = "sharing"
 
     const val ID_GUARDIAN = 1
     const val ID_COUNTDOWN = 2
     const val ID_SOS_SENT = 3
+    const val ID_SHARING = 4
 
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -30,6 +32,10 @@ object Notifications {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_GUARDIAN, "Guardian mode", NotificationManager.IMPORTANCE_LOW)
                 .apply { description = "Shown while SafeCircle is protecting you" }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_SHARING, "Location sharing", NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = "Reminders before your location sharing ends" }
         )
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ALERTS, "Emergency alerts", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -40,14 +46,41 @@ object Notifications {
         )
     }
 
-    fun guardian(context: Context, detail: String) =
+    /** The always-visible Guardian notification. [canChangeSharing]: show the +30 min / Stop sharing buttons. */
+    fun guardian(context: Context, detail: String, canChangeSharing: Boolean = false) =
         NotificationCompat.Builder(context, CHANNEL_GUARDIAN)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle("SafeCircle guardian mode is on")
             .setContentText(detail)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(openApp(context))
-            .addAction(0, "Stop", servicePending(context, GuardianService.ACTION_STOP, 10))
+            .apply {
+                if (canChangeSharing) {
+                    addAction(0, "+30 min", servicePending(context, GuardianService.ACTION_EXTEND_SHARING, 12))
+                    addAction(0, "Stop sharing", servicePending(context, GuardianService.ACTION_STOP_SHARING, 13))
+                }
+            }
+            .addAction(0, "Stop guardian", servicePending(context, GuardianService.ACTION_STOP, 10))
+            .build()
+
+    fun sharingEndsSoon(context: Context, minutesLeft: Int) =
+        NotificationCompat.Builder(context, CHANNEL_SHARING)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle("Location sharing ends in $minutesLeft min")
+            .setContentText("Still out? Add 30 minutes so your circles can keep seeing you.")
+            .setContentIntent(openApp(context))
+            .setAutoCancel(true)
+            .addAction(0, "+30 min", servicePending(context, GuardianService.ACTION_EXTEND_SHARING, 14))
+            .build()
+
+    fun sharingEnded(context: Context) =
+        NotificationCompat.Builder(context, CHANNEL_SHARING)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle("Location sharing ended")
+            .setContentText("Your circles no longer see where you are. Guardian mode is still on.")
+            .setContentIntent(openApp(context))
+            .setAutoCancel(true)
             .build()
 
     fun countdown(context: Context, type: AlertType, secondsLeft: Int) =

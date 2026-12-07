@@ -195,6 +195,47 @@ Saved in `ml/results/` (`scream_metrics.json`, `pr_curve.png`). The `.tflite` (1
 
 **After that:** README for recruiters, scream false alarms, SisFall, test mode OFF before daily use.
 
+## Session 7 (7 Dec 2026): live map, phase 1 of 3 (sharing timer)
+
+User wants all map features + a sharing time limit (default 1 hr). Plan, in order:
+1. **Sharing timer + honest dot states** (built, see below)
+2. Follow button + trail (`trail` array inside the location doc, ~60 points, no extra writes)
+3. Journey mode: long-press destination + expected arrival; "arrived" / overdue / stuck alerts.
+   The overdue check must ALSO run on circle members' phones (traveller's phone may be dead).
+
+User decisions: when the timer ends **only sharing stops** (detectors keep running). After sharing ends the
+**last position is kept** as a faded grey dot labelled "Name · stopped sharing at 9:40 PM" (first version
+deleted the position; user changed this after testing). Colours: violet live, orange stale, faded grey stopped, red SOS.
+Phone-tested ✅: dialog, countdown, +30 min, stop / share again.
+
+### Built (17 -> 39 unit tests, all pass; NOT yet tested on the phone, NOT committed)
+- `data/LocationSharing.kt` (in AppContainer as `sharing`): `until` (null / end time / FOREVER) + `sos`.
+  Durations 15m/30m/1h(default)/2h/4h/8h/until I stop. SOS overrides the timer until "I'm safe".
+- `data/Geo.kt`: haversine + `shouldPublish` = send when moved >= 5 m, else a 60 s heartbeat.
+  (Before, a phone standing still sent nothing, so "stale" couldn't be detected.)
+- `MemberLocation`: `lat/lng` nullable, new `sharing`, `sharingUntil`, `stoppedAt`; `status(now)` =
+  LIVE / STALE (no update 3+ min) / SOS / STOPPED (also when `sharingUntil` passed but phone never said so).
+- `LocationRepository.publish(..., until)` + `stopSharing(keepLastPosition)` (keeps the position during an SOS).
+- `GuardianService`: sharing loop driven by `LocationSharing`; timer loop (15 s tick) updates the notification
+  countdown, warns 5 min before the end (+30 min button), stops at the end ("Location sharing ended").
+  Notification buttons: +30 min, Stop sharing, Stop guardian. Guardian off -> sharing off.
+- `SosManager`: SOS sets `sharing.sos` and starts Guardian if it was off; "I'm safe" clears it.
+- Home: Guardian switch opens "Share live location for" dialog (1 hr preselected); status row under the
+  switch (time left / +30 min / Stop sharing / Share location).
+- Map: violet live, grey stale ("Name · 5 min ago"), red SOS; stopped members listed in a card under the chips.
+
+### Phone test checklist (phase 1)
+- Guardian on -> dialog -> 1 hr; notification shows "42 min left"; +30 min works; Stop sharing -> dot gone,
+  "You · stopped sharing at <time>" on the map; Share location again.
+- Choose 15 min, wait for the 5-min warning and the end (detectors keep running).
+- SOS with Guardian off -> Guardian starts, "SOS: sharing until you're safe"; I'm safe -> back to timer / stops.
+- Phone in airplane mode while sharing -> after 3 min the dot turns grey (needs a 2nd phone, or check own dot).
+
+- Home-screen "16 min left" glitch fixed (clock re-read when the timer changes) + test. Phone-tested ✅.
+- 5-min reminder and automatic end after 15 min: phone-tested ✅.
+- "Stopped sharing at" had no time while offline (server timestamp not yet confirmed reads as null):
+  member locations are now read with `ServerTimestampBehavior.ESTIMATE`.
+
 ## Session 1: to-do list (kept for reference)
 
 ### To-do / next session

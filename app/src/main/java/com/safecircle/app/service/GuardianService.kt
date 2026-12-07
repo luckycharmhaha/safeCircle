@@ -11,6 +11,8 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.google.firebase.Timestamp
 import com.safecircle.app.SafeCircleApp
+import com.safecircle.app.data.Geo
+import com.safecircle.app.data.LocationSharing
 import com.safecircle.app.data.model.AlertType
 import com.safecircle.app.ml.MotionDetector
 import com.safecircle.app.ml.MotionEvent
@@ -26,14 +28,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
  * "Guardian mode": a foreground service that keeps running with the screen off and
- *  1. shares live location with the user's circles,
+ *  1. shares live location with the user's circles for the time they chose (see LocationSharing),
  *  2. runs the AI detectors (scream audio + fall/struggle motion),
  *  3. listens for alerts from other circle members and notifies the user.
  *
@@ -50,6 +55,11 @@ class GuardianService : Service() {
     private var pendingSos: Job? = null
     private var lastSosAt = 0L
     private var started = false
+    private var myUid: String? = null
+    private var useMic = false
+    private var useMotion = false
+    @Volatile private var groupIds = emptyList<String>()
+    @Volatile private var sharingNow = false
     private val startedAt = Timestamp.now()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -58,6 +68,8 @@ class GuardianService : Service() {
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
             ACTION_CANCEL_SOS -> { cancelPendingSos(); return START_STICKY }
+            ACTION_EXTEND_SHARING -> { if (started) container.sharing.extend() else stopSelf(); return START_STICKY }
+            ACTION_STOP_SHARING -> { if (started) container.sharing.stop() else stopSelf(); return START_STICKY }
         }
         if (!started) startGuardian()
         return START_STICKY
@@ -67,14 +79,15 @@ class GuardianService : Service() {
         val uid = container.auth.currentUser?.uid
         if (uid == null || !has(Manifest.permission.ACCESS_FINE_LOCATION)) { stopSelf(); return }
         started = true
+        myUid = uid
 
-        val useMic = container.settings.screamDetection.value && has(Manifest.permission.RECORD_AUDIO)
-        val useMotion = container.settings.motionDetection.value
+        useMic = container.settings.screamDetection.value && has(Manifest.permission.RECORD_AUDIO)
+        useMotion = container.settings.motionDetection.value
 
         var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         if (useMic) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        val detail = listOfNotNull("Sharing location", "listening for distress".takeIf { useMic }, "motion detection".takeIf { useMotion })
-            .joinToString(" · ")
+        val sharing = container.sharing
+        val detail = guardianDetail(sharing.until.value, sharing.sos.value, System.currentTimeMillis())
         try {
             ServiceCompat.startForeground(this, Notifications.ID_GUARDIAN, Notifications.guardian(this, detail), type)
         } catch (e: Exception) {
@@ -91,13 +104,26 @@ class GuardianService : Service() {
             .map { list -> list.map { it.id } }
             .catch { emit(emptyList()) }
             .distinctUntilChanged()
-
-        // 1. Live location → every circle.
-        var groupIds = emptyList<String>()
         scope.launch { groupIdsFlow.collect { groupIds = it } }
+
+        // 1. Live location → every circle, but only while LocationSharing says so
+        //    (timer still running, or an SOS is active).
         scope.launch {
-            container.locations.updates().collect { loc -> container.locations.publish(uid, name, groupIds, loc) }
+            combine(sharing.until, sharing.sos) { until, sos -> until to sos }
+                .distinctUntilChanged()
+                .collectLatest { (until, sos) ->
+                    if (LocationSharing.isSharing(until, sos, System.currentTimeMillis())) {
+                        sharingNow = true
+                        shareLiveLocation(uid, name, if (sos) LocationSharing.FOREVER else until)
+                    } else if (sharingNow) {
+                        sharingNow = false
+                        container.locations.stopSharing(uid, groupIds)
+                    }
+                }
         }
+
+        // 1b. The timer: warn 5 min before the end, stop at the end, keep the notification's countdown fresh.
+        scope.launch { runSharingTimer() }
 
         // 2. AI detectors.
         if (useMic) {
@@ -112,6 +138,65 @@ class GuardianService : Service() {
 
         // 3. Alerts from other members of my circles.
         scope.launch { listenForCircleAlerts(uid, groupIdsFlow) }
+    }
+
+    /** Sends a position when the user moves, plus a once-a-minute heartbeat (see Geo.shouldPublish). */
+    private suspend fun shareLiveLocation(uid: String, name: String, until: Long?) {
+        var lastLat: Double? = null
+        var lastLng: Double? = null
+        var lastSentAt = 0L
+        container.locations.updates().collect { loc ->
+            val now = System.currentTimeMillis()
+            val ids = groupIds
+            if (ids.isNotEmpty() && Geo.shouldPublish(lastLat, lastLng, lastSentAt, loc.latitude, loc.longitude, now)) {
+                container.locations.publish(uid, name, ids, loc, until = until)
+                lastLat = loc.latitude; lastLng = loc.longitude; lastSentAt = now
+            }
+        }
+    }
+
+    private suspend fun runSharingTimer() {
+        val sharing = container.sharing
+        val ticker = flow { while (true) { emit(Unit); delay(15_000) } }
+        var warned = false
+        var lastUntil: Long? = null
+        combine(sharing.until, sharing.sos, ticker) { until, sos, _ -> until to sos }.collect { (until, sos) ->
+            val now = System.currentTimeMillis()
+            if (until != lastUntil) {
+                // Started again or extended: a fresh timer, and old "ends soon"/"ended" messages are out of date.
+                lastUntil = until
+                warned = false
+                if (until != null) Notifications.cancel(this, Notifications.ID_SHARING)
+            }
+            if (!sos && until != null && until != LocationSharing.FOREVER) {
+                val left = until - now
+                if (left <= 0) {
+                    sharing.stop() // the sharing loop above sees this and deletes the position
+                    Notifications.notify(this, Notifications.ID_SHARING, Notifications.sharingEnded(this))
+                } else if (left <= LocationSharing.WARN_BEFORE_END_MS && !warned) {
+                    warned = true
+                    val minutes = ((left + LocationSharing.MINUTE - 1) / LocationSharing.MINUTE).toInt()
+                    Notifications.notify(this, Notifications.ID_SHARING, Notifications.sharingEndsSoon(this, minutes))
+                }
+            }
+            val until2 = sharing.until.value
+            val canChange = !sos && LocationSharing.isSharing(until2, false, now)
+            Notifications.notify(
+                this, Notifications.ID_GUARDIAN,
+                Notifications.guardian(this, guardianDetail(until2, sos, now), canChangeSharing = canChange),
+            )
+        }
+    }
+
+    private fun guardianDetail(until: Long?, sos: Boolean, now: Long): String {
+        val sharingText = when {
+            sos -> "SOS: sharing location until you're safe"
+            until == LocationSharing.FOREVER -> "Sharing location"
+            until != null && until > now -> "Sharing location · ${LocationSharing.remainingText(until, now)}"
+            else -> "Location not shared"
+        }
+        return listOfNotNull(sharingText, "listening for distress".takeIf { useMic }, "motion detection".takeIf { useMotion })
+            .joinToString(" · ")
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -165,10 +250,14 @@ class GuardianService : Service() {
     }
 
     override fun onDestroy() {
+        scope.cancel() // first, so the timer loop can't re-post the notification after this
+        // Guardian off = sharing off (the circle keeps a faded "stopped sharing" dot at the last position).
+        if (sharingNow) myUid?.let { container.locations.stopSharing(it, groupIds) }
+        container.sharing.stop()
+        Notifications.cancel(this, Notifications.ID_SHARING)
         screamDetector?.stop()
         motionDetector?.stop()
         Notifications.cancel(this, Notifications.ID_COUNTDOWN)
-        scope.cancel()
         _running.value = false
         super.onDestroy()
     }
@@ -178,6 +267,8 @@ class GuardianService : Service() {
     companion object {
         const val ACTION_STOP = "com.safecircle.app.STOP"
         const val ACTION_CANCEL_SOS = "com.safecircle.app.CANCEL_SOS"
+        const val ACTION_EXTEND_SHARING = "com.safecircle.app.EXTEND_SHARING"
+        const val ACTION_STOP_SHARING = "com.safecircle.app.STOP_SHARING"
         private const val COUNTDOWN_SECONDS = 10
         private const val SOS_COOLDOWN_MS = 2 * 60_000L
 

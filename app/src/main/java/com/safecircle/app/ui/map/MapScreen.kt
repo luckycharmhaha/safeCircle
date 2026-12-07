@@ -23,6 +23,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,8 +36,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.firebase.Timestamp
 import com.safecircle.app.data.model.MemberLocation
+import com.safecircle.app.data.model.MemberStatus
 import com.safecircle.app.ui.appContainer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emptyFlow
 import org.maplibre.android.MapLibre
@@ -59,13 +63,16 @@ import org.maplibre.geojson.Point
 /*
  * The map uses OpenStreetMap data through MapLibre (an open-source map library) and the free
  * OpenFreeMap tile server: no API key, no account, no billing.
- * Members are drawn as dots from a GeoJSON source: violet = OK, red = SOS.
+ * Members are drawn as dots from a GeoJSON source: violet = live, orange = still sharing but no
+ * update for 3+ min, faded grey = stopped sharing (last known spot), red = SOS.
  */
 private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 private const val SOURCE_ID = "members"
 private const val DOTS_LAYER = "member-dots"
 private const val NAMES_LAYER = "member-names"
 private val VIOLET = 0xFF7E57C2.toInt()
+private val ORANGE = 0xFFFB8C00.toInt()
+private val GREY = 0xFF9E9E9E.toInt()
 
 /** Live map of everyone in a circle. Members in SOS state show as red dots. Tap a dot for details. */
 @Composable
@@ -83,20 +90,30 @@ fun MapScreen(initialGroupId: String?) {
     }
     val members by membersFlow.collectAsState(initial = emptyList())
 
+    // Re-check every 15 s, so a dot changes colour even when no new data arrives.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(15_000) } }
+    val context = LocalContext.current
+    val onMap = members.filter { it.lat != null && it.lng != null }
+    // Members with no position at all (e.g. stopped before positions were kept) are only listed.
+    val noPosition = members.filter { it.lat == null || it.lng == null }
+
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
     var tappedUid by remember { mutableStateOf<String?>(null) }
 
-    // Redraw the dots whenever a member moves or changes SOS state.
-    LaunchedEffect(style, members) {
-        style?.getSourceAs<GeoJsonSource>(SOURCE_ID)?.setGeoJson(members.toFeatures())
+    // Redraw the dots whenever a member moves, changes state, or goes quiet.
+    LaunchedEffect(style, onMap, now) {
+        style?.getSourceAs<GeoJsonSource>(SOURCE_ID)?.setGeoJson(onMap.toFeatures(now) { clockTime(context, it) })
     }
 
-    // Jump to the first member (preferring anyone in SOS) when a circle's data first arrives.
-    val focus = members.firstOrNull { it.sos } ?: members.firstOrNull()
+    // Jump to a member when a circle's data first arrives: SOS first, then live, then anyone.
+    val focus = onMap.minByOrNull { focusRank(it.status(now)) }
     LaunchedEffect(map, groupId, focus?.uid, focus?.sos) {
         val m = map ?: return@LaunchedEffect
-        focus?.let { m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(it.lat, it.lng), 15.0)) }
+        val lat = focus?.lat ?: return@LaunchedEffect
+        val lng = focus.lng ?: return@LaunchedEffect
+        m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15.0))
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -112,9 +129,10 @@ fun MapScreen(initialGroupId: String?) {
                 }
             }
             if (groups.isEmpty()) Text("Join or create a circle to see members here.")
+            if (noPosition.isNotEmpty()) StoppedList(noPosition, myUid = uid, Modifier.padding(top = 4.dp))
         }
-        members.firstOrNull { it.uid == tappedUid }?.let { m ->
-            MemberCard(m, Modifier.align(Alignment.BottomCenter).padding(12.dp)) { tappedUid = null }
+        onMap.firstOrNull { it.uid == tappedUid }?.let { m ->
+            MemberCard(m, now, Modifier.align(Alignment.BottomCenter).padding(12.dp)) { tappedUid = null }
         }
     }
 }
@@ -187,10 +205,19 @@ private fun addMemberLayers(style: Style) {
         CircleLayer(DOTS_LAYER, SOURCE_ID).withProperties(
             PropertyFactory.circleRadius(9f),
             PropertyFactory.circleColor(
-                Expression.switchCase(
-                    Expression.toBool(Expression.get("sos")), Expression.color(Color.RED),
-                    Expression.color(VIOLET),
+                Expression.match(
+                    Expression.get("state"), Expression.color(VIOLET),
+                    Expression.stop("sos", Expression.color(Color.RED)),
+                    Expression.stop("stale", Expression.color(ORANGE)),
+                    Expression.stop("stopped", Expression.color(GREY)),
                 )
+            ),
+            // Stopped = only the last known spot, so it's drawn faded.
+            PropertyFactory.circleOpacity(
+                Expression.match(Expression.get("state"), Expression.literal(1f), Expression.stop("stopped", Expression.literal(0.6f)))
+            ),
+            PropertyFactory.circleStrokeOpacity(
+                Expression.match(Expression.get("state"), Expression.literal(1f), Expression.stop("stopped", Expression.literal(0.6f)))
             ),
             PropertyFactory.circleStrokeWidth(3f),
             PropertyFactory.circleStrokeColor(Color.WHITE),
@@ -211,19 +238,79 @@ private fun addMemberLayers(style: Style) {
     )
 }
 
-/** SOS members last, so their red dots are drawn on top. */
-private fun List<MemberLocation>.toFeatures(): FeatureCollection =
-    FeatureCollection.fromFeatures(sortedBy { it.sos }.map { m ->
-        Feature.fromGeometry(Point.fromLngLat(m.lng, m.lat)).apply {
+private fun focusRank(s: MemberStatus) = when (s) {
+    MemberStatus.SOS -> 0
+    MemberStatus.LIVE -> 1
+    MemberStatus.STALE -> 2
+    MemberStatus.STOPPED -> 3
+}
+
+/**
+ * Members with a position become dots. Drawn in order stopped, stale, live, SOS, so the most
+ * important dots end up on top. [clock] formats a time like "9:40 PM".
+ */
+private fun List<MemberLocation>.toFeatures(now: Long, clock: (Timestamp?) -> String?): FeatureCollection =
+    FeatureCollection.fromFeatures(sortedByDescending { focusRank(it.status(now)) }.mapNotNull { m ->
+        val lat = m.lat ?: return@mapNotNull null
+        val lng = m.lng ?: return@mapNotNull null
+        val status = m.status(now)
+        Feature.fromGeometry(Point.fromLngLat(lng, lat)).apply {
             addStringProperty("uid", m.uid)
-            addStringProperty("label", if (m.sos) "SOS: ${m.name}" else m.name)
-            addBooleanProperty("sos", m.sos)
+            addStringProperty("state", status.name.lowercase())
+            addStringProperty(
+                "label",
+                when (status) {
+                    MemberStatus.SOS -> "SOS: ${m.name}"
+                    MemberStatus.STALE -> "${m.name} · ${ago(m.updatedAt, now)}"
+                    MemberStatus.STOPPED -> clock(m.endedAt)?.let { "${m.name} · stopped sharing at $it" } ?: "${m.name} · stopped sharing"
+                    MemberStatus.LIVE -> m.name
+                },
+            )
         }
     })
 
+private fun ago(t: Timestamp?, now: Long): String =
+    t?.let { DateUtils.getRelativeTimeSpanString(it.toDate().time, now, DateUtils.MINUTE_IN_MILLIS).toString() } ?: "just now"
+
+/** "9:40 PM" today, "5 Dec, 9:40 PM" on another day. */
+private fun clockTime(context: Context, t: Timestamp?): String? {
+    val ms = t?.toDate()?.time ?: return null
+    val flags = DateUtils.FORMAT_SHOW_TIME or
+        if (DateUtils.isToday(ms)) 0 else DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH
+    return DateUtils.formatDateTime(context, ms, flags)
+}
+
+/** Members with no position on record: no dot, just when they stopped. */
 @Composable
-private fun MemberCard(m: MemberLocation, modifier: Modifier, onClose: () -> Unit) {
-    val updated = m.updatedAt?.toDate()?.time?.let { DateUtils.getRelativeTimeSpanString(it).toString() } ?: "just now"
+private fun StoppedList(members: List<MemberLocation>, myUid: String, modifier: Modifier) {
+    val context = LocalContext.current
+    Card(modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            members.sortedByDescending { it.endedAt?.toDate()?.time ?: 0L }.forEach { m ->
+                val who = if (m.uid == myUid) "You" else m.name
+                val time = clockTime(context, m.endedAt)
+                Text(
+                    if (time != null) "$who · stopped sharing at $time" else "$who · not sharing",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemberCard(m: MemberLocation, now: Long, modifier: Modifier, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val status = m.status(now)
+    val updated = ago(m.updatedAt, now)
+    val detail = when {
+        status == MemberStatus.STOPPED ->
+            "Stopped sharing at ${clockTime(context, m.endedAt) ?: "an unknown time"}. This is the last known location."
+        status == MemberStatus.STALE -> "Last seen $updated. No signal, or the phone is off?"
+        m.sos -> "Updated $updated · sharing until they're safe"
+        m.sharingUntil == null -> "Updated $updated · sharing until they stop"
+        else -> "Updated $updated · sharing until ${clockTime(context, m.sharingUntil)}"
+    }
     Card(modifier.fillMaxWidth()) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -232,7 +319,7 @@ private fun MemberCard(m: MemberLocation, modifier: Modifier, onClose: () -> Uni
                     style = MaterialTheme.typography.titleMedium,
                     color = if (m.sos) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 )
-                Text("Updated $updated", style = MaterialTheme.typography.bodySmall)
+                Text(detail, style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = onClose) { Text("Close") }
         }
