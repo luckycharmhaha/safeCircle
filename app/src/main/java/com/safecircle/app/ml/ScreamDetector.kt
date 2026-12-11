@@ -56,6 +56,9 @@ class ScreamDetector(
             val soundIdx = labels.withIndex()
                 .filter { it.value in DistressDecider.SOUND_LABELS }
                 .associate { it.value to it.index }
+            // Debug log only: the voice-like classes that get confused with screams.
+            val voiceIdx = VOICE_LOG_LABELS.associateWith { labels.indexOf(it) }.filterValues { it >= 0 }
+            if (Log.isLoggable(TAG, Log.VERBOSE)) Log.v(TAG, "COLUMNS,prob,dbfs,${voiceIdx.keys.joinToString(",")}")
 
             val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_FLOAT)
             rec = AudioRecord(
@@ -92,7 +95,9 @@ class ScreamDetector(
                         if (Log.isLoggable(TAG, Log.VERBOSE)) {
                             val top = (0 until NUM_CLASSES).sortedByDescending { scores.get(it) }.take(3)
                                 .joinToString { "${labels[it]}=%.2f".format(scores.get(it)) }
-                            Log.v(TAG, "scream=%.3f top=[%s] sounds=%s".format(prob, top, sounds))
+                            // One machine-readable line per frame, for tuning the false-alarm rules.
+                            val voice = voiceIdx.entries.joinToString(",") { "%.2f".format(scores.get(it.value)) }
+                            Log.v(TAG, "F,%.3f,%.1f,%s top=[%s]".format(prob, Audio.dbfs(window), voice, top))
                         }
 
                         decider.update(prob, sounds)?.let { onDetected(it.label, it.score) }
@@ -150,5 +155,9 @@ class ScreamDetector(
         private const val WINDOW_SAMPLES = 15_600  // 0.975 s: exactly one YAMNet frame
         private const val HOP_SAMPLES = 7_680      // 0.48 s: YAMNet's frame spacing
         private const val NUM_CLASSES = 521
+        private val VOICE_LOG_LABELS = listOf(
+            "Screaming", "Shout", "Yell", "Children shouting", "Speech", "Conversation",
+            "Laughter", "Crying, sobbing", "Wail, moan", "Singing", "Music", "Television",
+        )
     }
 }

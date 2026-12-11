@@ -284,6 +284,28 @@ User chose: all three ways to pick a destination; unanswered check = circle aler
   110 MB -> 70 MB. For an x86 emulator, add "x86_64" temporarily.
 - Still the debug build (debug keystore = the SHA-256 in `assetlinks.json`, so invite links keep working).
 - APK copied to `Downloads\SafeCircle.apk`; release made in the browser (tag v0.2.0).
+  First upload was the old v0.1.0 file from the Desktop by mistake; replaced. GitHub digest now matches
+  (sha256 `20760e73…da9c`, 69,937,343 bytes).
+
+## Session 8 (8 Dec 2026): scream false alarms, step 1 (measure)
+
+Plan: first try a smarter rule on the phone (no retraining), based on measured numbers; retrain with
+phone recordings only if that isn't enough.
+- Ideas to test: loudness gate (screams are loud), YAMNet's own Screaming/Shout/Yell scores agreeing,
+  veto when Speech/Laughter clearly dominate, longer smoothing (e.g. 3 of 5 frames).
+- **Done (not committed):** new `ml/Audio.kt` (`Audio.dbfs`: loudness in dBFS); `ScreamDetector` debug log
+  now prints one line per frame: `F,prob,dbfs,<12 voice-class scores> top=[...]`, after a `COLUMNS,...` header.
+  Installed on the phone. Builds, 53 tests pass.
+
+### Next session: start here
+1. Plug in phone. `adb shell setprop log.tag.ScreamDetector VERBOSE` (resets on reboot), `adb logcat -c`,
+   then record `adb logcat -v time ScreamDetector:V *:S` to a file in the background.
+2. User: Test mode ON, Guardian on (scream detection on), then ~20 s each with ~5 s silence:
+   normal talk, laugh, loud talk/argue, crying video, music/TV, scream video loud then half volume.
+3. Analyse the log per segment (prob vs dB vs YAMNet classes) -> choose a rule -> implement in
+   `DistressDecider` with unit tests -> re-test on the phone -> record before/after numbers for the README.
+4. Then (agreed priorities for placements): README screenshots + demo GIF, GitHub Actions CI, battery
+   measurement, small real-user trial with a "was this a false alarm?" counter, SisFall.
 
 ## Session 1: to-do list (kept for reference)
 
