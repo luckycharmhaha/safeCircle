@@ -65,7 +65,9 @@ object Notifications {
             .apply {
                 if (canChangeSharing) {
                     addAction(0, "+30 min", servicePending(context, GuardianService.ACTION_EXTEND_SHARING, 12))
-                    addAction(0, "Stop sharing", servicePending(context, GuardianService.ACTION_STOP_SHARING, 13))
+                    // Opens the app with "Stop sharing?" first: this button sits right under the Quick Settings
+                    // tiles, so a stray tap while swiping down must not stop sharing on its own.
+                    addAction(0, "Stop sharing", confirmStopSharing(context))
                 }
             }
             .addAction(0, "Stop guardian", servicePending(context, GuardianService.ACTION_STOP, 10))
@@ -234,6 +236,14 @@ object Notifications {
     private fun openApp(context: Context) = PendingIntent.getActivity(
         context, 0,
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun confirmStopSharing(context: Context) = PendingIntent.getActivity(
+        context, 13,
+        Intent(context, MainActivity::class.java)
+            .setAction(MainActivity.ACTION_CONFIRM_STOP_SHARING)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE,
     )
 

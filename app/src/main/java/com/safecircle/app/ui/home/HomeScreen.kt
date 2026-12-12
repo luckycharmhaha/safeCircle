@@ -197,6 +197,15 @@ fun HomeScreen(onOpenContacts: () -> Unit = {}) {
         )
     }
 
+    // "Stop sharing" asks first, here and in the Guardian notification: it sits next to "+30 min".
+    var askStop by remember { mutableStateOf(false) }
+    if (askStop) {
+        StopSharingDialog(
+            onStop = { askStop = false; c.sharing.stop() },
+            onKeep = { askStop = false },
+        )
+    }
+
     fun restartGuardianIfRunning() {
         if (guardianOn) { GuardianService.stop(context); GuardianService.start(context) }
     }
@@ -276,7 +285,7 @@ fun HomeScreen(onOpenContacts: () -> Unit = {}) {
                             SharingStatus(
                                 until = sharingUntil, sos = sosActive, journeyTo = journey?.destName, now = now,
                                 onExtend = { c.sharing.extend() },
-                                onStop = { c.sharing.stop() },
+                                onStop = { askStop = true },
                                 onShareAgain = { askDuration = true },
                             )
                         }

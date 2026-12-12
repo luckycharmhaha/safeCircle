@@ -100,7 +100,6 @@ class GuardianService : Service() {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
             ACTION_CANCEL_SOS -> { cancelPendingSos(); return START_STICKY }
             ACTION_EXTEND_SHARING -> { if (started) container.sharing.extend() else stopSelf(); return START_STICKY }
-            ACTION_STOP_SHARING -> { if (started) container.sharing.stop() else stopSelf(); return START_STICKY }
             ACTION_JOURNEY_OK -> {
                 if (started) scope.launch {
                     if (container.journeys.answerOk() == JourneyProblem.STUCK) stillness.reset(System.currentTimeMillis())
@@ -515,7 +514,6 @@ class GuardianService : Service() {
         const val ACTION_STOP = "com.safecircle.app.STOP"
         const val ACTION_CANCEL_SOS = "com.safecircle.app.CANCEL_SOS"
         const val ACTION_EXTEND_SHARING = "com.safecircle.app.EXTEND_SHARING"
-        const val ACTION_STOP_SHARING = "com.safecircle.app.STOP_SHARING"
         const val ACTION_JOURNEY_OK = "com.safecircle.app.JOURNEY_OK"
         private const val COUNTDOWN_SECONDS = 10
         private const val SOS_COOLDOWN_MS = 2 * 60_000L

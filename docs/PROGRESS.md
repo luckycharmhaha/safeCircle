@@ -355,6 +355,18 @@ Committed as the low-battery feature. Not yet tested with a 2nd phone in the cir
   or keep only "+30 min" in the notification and stop sharing from the app.
 - USB connection to this PC drops now and then (adb "no devices"); re-plugging fixes it.
 
+### Fixed: "Stop sharing" asks first (phone-tested)
+- Guardian notification "Stop sharing" now opens the app (`MainActivity.ACTION_CONFIRM_STOP_SHARING`) with
+  `ui/home/StopSharingDialog.kt` ("Stop sharing your location?" Stop / Keep sharing; Back = keep).
+  The one-tap service action `ACTION_STOP_SHARING` was removed. If an SOS or journey started meanwhile, Stop does nothing.
+- Home screen "Stop sharing" uses the same dialog. Both tested on the phone; 68 tests pass.
+
+### Next session: start here
+1. Same confirm for the notification's **"Stop guardian"** button (same accidental-tap spot, and it also turns off
+   scream/fall detection). Maybe also the Guardian switch on Home. User agreed to do this next.
+2. Then fake call (answers below), or the scream sound test (Session 8).
+3. Not pushed: the Stop-sharing commit. Push when the user says so.
+
 ### Fake call: user's answers (not started, continue later)
 - **Voice:** a different voice per caller (Mom, Dad, friend, sister, brother, ...). To discuss: built-in voices
   (Android text-to-speech, pitch/speed per caller) vs. a recording per caller.
