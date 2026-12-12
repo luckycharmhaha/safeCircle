@@ -307,6 +307,62 @@ phone recordings only if that isn't enough.
 4. Then (agreed priorities for placements): README screenshots + demo GIF, GitHub Actions CI, battery
    measurement, small real-user trial with a "was this a false alarm?" counter, SisFall.
 
+## Session 9 (11 Dec 2026): low-battery alert (no phone today)
+
+Committed first: Session 8 logging as `c2c4d81` (scream sound test still to do, see Session 8).
+Feature ideas discussed; user liked **fake call** (next) and **low-battery alert** (built now).
+Other ideas for later: hidden SOS triggers (power button x5), evidence recording, safe places nearby,
+offline SOS retry, unusual-route detection (DBSCAN), voice trigger phrase, false-alarm feedback counter.
+
+### Built (68 unit tests pass, builds; NOT tested on the phone, NOT committed)
+Defaults chosen (user can change): 20% warns the user, 10% alerts the circle, warnings repeat only after
+charging above 30%. **No SMS** for low battery (circle alert in the app only). Test mode does not apply
+(it isn't an SOS). The circle is only told while the user is sharing (the alert carries the location).
+- `data/Battery.kt`: `BatteryState`, `BatteryRules`, `BatteryWatch` (once per level, none while charging).
+  Tests: `BatteryWatchTest` (10).
+- `GuardianService`: battery receiver (sticky `ACTION_BATTERY_CHANGED`); own "Battery 20%" notification;
+  10% -> `LOW_BATTERY` alert to circles with last location. `ACTION_SHUTDOWN` while sharing -> location doc
+  `phoneOffAt` + `PHONE_OFF` alert, waits max 3 s (`goAsync`). On shutdown `onDestroy` does NOT stop sharing
+  or abandon the journey (circle watchers can still warn if the user doesn't arrive).
+- Location doc: `battery`, `charging` (sent with normal updates, no extra writes), `phoneOffAt`.
+  `phoneOffAt` set -> status STALE right away. `MemberLocation.quietCause`: SWITCHED_OFF / BATTERY_LIKELY_DEAD
+  (<= 5%, not charging) / UNKNOWN. Tests in `MemberStatusTest` (+5).
+- Map: card shows "Battery 34% (charging)" (red when <= 10%); grey dot says "Phone switched off at 10:12 PM
+  (battery 2%)" or "Phone likely died at ..."; labels "Asha · phone off" / "battery died?".
+  Journey-overdue warning on circle phones includes the reason.
+- Home alert list + notifications: "Asha's battery is low (10%)", "Asha's phone switched off (2%)", orange icon.
+- Known limit: phones still on v0.2.0 don't know the new alert types and show them as "needs help! Manual SOS".
+  Everyone in a circle should update together.
+
+### Phone test checklist (battery)
+1. Guardian on + sharing. `adb shell dumpsys battery unplug` then `adb shell dumpsys battery set level 20`
+   -> "Battery 20%" notification. `set level 10` -> circle alert (check Home list / 2nd phone) + own notification.
+2. `set level 4`, wait ~20 s, then turn **Location** off (`adb shell cmd location set-location-enabled false`) for 3+ min
+   -> own dot card "Phone likely died" (2nd phone, or own map). Wifi/data off is not enough on your own map:
+   offline, the phone keeps writing fresh positions to its local Firestore cache, so the dot stays live.
+3. `adb shell dumpsys battery set ac 1` (charging) -> card "(charging)". `adb shell dumpsys battery reset` at the end!
+4. Real switch-off while sharing -> "phone switched off" alert + grey dot "Phone switched off at ...".
+   Then turn it on: the dot goes live again when Guardian is restarted.
+
+## Session 10 (12-13 Dec 2026): battery phone test passed
+
+All 4 checklist steps passed on the Samsung (SM-A266B), single phone, own map + Home list:
+20% notification; 10% circle alert in Home list; "Phone likely died" + "battery died?" label; "Battery 4% (charging)";
+real power-off -> "phone switched off" alert + grey dot, live again after Guardian + sharing restart.
+Committed as the low-battery feature. Not yet tested with a 2nd phone in the circle.
+- **Found during the test (to fix later):** the Guardian notification's **"Stop sharing"** button is easy to tap by
+  accident when swiping down for a Quick Settings tile (that stopped sharing once, 23:53). Ideas: confirm first,
+  or keep only "+30 min" in the notification and stop sharing from the app.
+- USB connection to this PC drops now and then (adb "no devices"); re-plugging fixes it.
+
+### Fake call: user's answers (not started, continue later)
+- **Voice:** a different voice per caller (Mom, Dad, friend, sister, brother, ...). To discuss: built-in voices
+  (Android text-to-speech, pitch/speed per caller) vs. a recording per caller.
+- **Safety extra:** check-in after the call ("Do you feel safe?", no answer in 2 min -> circle alert, Test mode applies).
+  No hidden SOS during the call.
+- **Trigger:** Quick Settings tile (swipe down -> Fake call). Not chosen: Home button, Guardian notification button
+  (ask whether some in-app place is still needed to set callers/delay).
+
 ## Session 1: to-do list (kept for reference)
 
 ### To-do / next session

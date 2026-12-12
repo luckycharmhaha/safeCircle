@@ -13,6 +13,8 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import com.google.android.gms.tasks.Task
+import com.safecircle.app.data.BatteryState
 import com.safecircle.app.data.Journey
 import com.safecircle.app.data.LocationSharing
 import com.safecircle.app.data.model.TrailPoint
@@ -67,6 +69,7 @@ class LocationRepository(context: Context, private val db: FirebaseFirestore) {
     fun publish(
         uid: String, name: String, groupIds: List<String>, location: Location,
         sos: Boolean? = null, until: Long? = null, trail: List<TrailPoint>? = null,
+        battery: BatteryState? = null,
     ) {
         if (groupIds.isEmpty()) return
         val data = mutableMapOf<String, Any?>(
@@ -78,8 +81,10 @@ class LocationRepository(context: Context, private val db: FirebaseFirestore) {
             "sharing" to true,
             "sharingUntil" to until?.takeIf { it != LocationSharing.FOREVER }?.let { Timestamp(Date(it)) },
             "stoppedAt" to null,
+            "phoneOffAt" to null, // sending again = the phone is on
             "updatedAt" to FieldValue.serverTimestamp(),
         )
+        if (battery != null) { data["battery"] = battery.percent; data["charging"] = battery.charging }
         if (sos != null) data["sos"] = sos
         if (trail != null) data["trail"] = trail.map { mapOf("lat" to it.lat, "lng" to it.lng, "t" to it.t) }
         val batch = db.batch()
@@ -106,6 +111,23 @@ class LocationRepository(context: Context, private val db: FirebaseFirestore) {
             batch.set(db.collection("groups").document(gid).collection("locations").document(uid), data, SetOptions.merge())
         }
         batch.commit()
+    }
+
+    /**
+     * The phone is switching off: its last message. The dot stays where it is (sharing is NOT
+     * stopped), so the circle sees "Phone switched off at 10:12 PM (battery 2%)" there, and a
+     * journey stays visible so circle members are still warned if the user doesn't arrive.
+     * Returns the write, so the caller can wait the few seconds Android gives it.
+     */
+    fun markPhoneOff(uid: String, groupIds: List<String>, battery: BatteryState?): Task<Void>? {
+        if (groupIds.isEmpty()) return null
+        val data = mutableMapOf<String, Any>("phoneOffAt" to FieldValue.serverTimestamp())
+        if (battery != null) { data["battery"] = battery.percent; data["charging"] = battery.charging }
+        val batch = db.batch()
+        groupIds.forEach { gid ->
+            batch.set(db.collection("groups").document(gid).collection("locations").document(uid), data, SetOptions.merge())
+        }
+        return batch.commit()
     }
 
     /** Shows the journey (destination + expected time) to the circles, or removes it when [journey] is null. */

@@ -73,9 +73,11 @@ import com.safecircle.app.data.LocationSharing
 import com.safecircle.app.data.model.Alert
 import com.safecircle.app.data.model.AlertType
 import com.safecircle.app.service.GuardianService
+import com.safecircle.app.service.Notifications
 import com.safecircle.app.ui.appContainer
 import com.safecircle.app.ui.theme.SafeGreen
 import com.safecircle.app.ui.theme.SosRed
+import com.safecircle.app.ui.theme.WarnOrange
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -402,21 +404,23 @@ private fun SettingRow(title: String, subtitle: String, checked: Boolean, onChan
 private fun AlertRow(alert: Alert) {
     val context = LocalContext.current
     val safe = alert.alertType.isGoodNews
+    val warning = alert.alertType.isWarning
     val time = alert.createdAt?.toDate()?.time?.let { DateUtils.getRelativeTimeSpanString(it).toString() } ?: ""
     ListItem(
         leadingContent = {
             Icon(
                 if (safe) Icons.Filled.CheckCircle else Icons.Filled.Warning, null,
-                tint = if (safe) SafeGreen else SosRed,
+                tint = when {
+                    safe -> SafeGreen
+                    warning -> WarnOrange
+                    else -> SosRed
+                },
             )
         },
         headlineContent = {
             Text(
-                when (alert.alertType) {
-                    AlertType.SAFE -> "${alert.name} is safe"
-                    AlertType.ARRIVED -> "${alert.name} arrived safely"
-                    else -> "${alert.name}: ${alert.alertType.label}"
-                }
+                if (safe || warning) Notifications.alertTitle(alert)
+                else "${alert.name}: ${alert.alertType.label}"
             )
         },
         supportingContent = {

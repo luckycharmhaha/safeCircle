@@ -42,4 +42,22 @@ class MemberStatusTest {
         val m = live.copy(sharing = false, stoppedAt = null, sharingUntil = at(now - minute))
         assertEquals(now - minute, m.endedAt?.toDate()?.time)
     }
+
+    @Test fun `phone that said it is switching off is not live`() =
+        assertEquals(MemberStatus.STALE, live.copy(phoneOffAt = at(now - 10_000)).status(now))
+
+    @Test fun `switched off phone in SOS still shows the SOS`() =
+        assertEquals(MemberStatus.SOS, live.copy(sos = true, phoneOffAt = at(now - minute)).status(now))
+
+    @Test fun `quiet cause - switched off`() =
+        assertEquals(QuietCause.SWITCHED_OFF, live.copy(phoneOffAt = at(now), battery = 40).quietCause)
+
+    @Test fun `quiet cause - nearly empty battery, not charging`() =
+        assertEquals(QuietCause.BATTERY_LIKELY_DEAD, live.copy(battery = 3).quietCause)
+
+    @Test fun `quiet cause - low but charging, or plenty of battery, is unknown`() {
+        assertEquals(QuietCause.UNKNOWN, live.copy(battery = 3, charging = true).quietCause)
+        assertEquals(QuietCause.UNKNOWN, live.copy(battery = 40).quietCause)
+        assertEquals(QuietCause.UNKNOWN, live.copy(battery = null).quietCause)
+    }
 }

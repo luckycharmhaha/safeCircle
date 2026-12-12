@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Color
 
 val SosRed = Color(0xFFD32F2F)
 val SafeGreen = Color(0xFF2E7D32)
+val WarnOrange = Color(0xFFEF6C00)
 
 private val Light = lightColorScheme(
     primary = Color(0xFF6A1B9A),

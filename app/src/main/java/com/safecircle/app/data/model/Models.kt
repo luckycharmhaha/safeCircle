@@ -2,6 +2,7 @@ package com.safecircle.app.data.model
 
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.Exclude
+import com.safecircle.app.data.BatteryRules
 
 /*
  * Firestore layout
@@ -43,6 +44,11 @@ data class MemberLocation(
     val trail: List<TrailPoint> = emptyList(),
     /** Set while the member is on a journey ("track me home"). */
     val journey: JourneyInfo? = null,
+    /** Battery % at the last update (null: an older app version that doesn't send it). */
+    val battery: Int? = null,
+    val charging: Boolean = false,
+    /** Set when the phone was switched off while sharing (its last message before going dark). */
+    val phoneOffAt: Timestamp? = null,
 ) {
     /** How the map shows this member at time [now] (epoch ms). */
     fun status(now: Long): MemberStatus {
@@ -52,6 +58,8 @@ data class MemberLocation(
         if (!sharing || !hasPosition) return MemberStatus.STOPPED
         // The timer ran out but the phone never said so (app killed, phone off).
         if (sharingUntil != null && sharingUntil.toDate().time <= now) return MemberStatus.STOPPED
+        // The phone said it was switching off: the position can't be live any more.
+        if (phoneOffAt != null) return MemberStatus.STALE
         // updatedAt is null for a moment while our own write is still on its way: that's fresh.
         val age = updatedAt?.let { now - it.toDate().time } ?: 0L
         return if (age > STALE_AFTER_MS) MemberStatus.STALE else MemberStatus.LIVE
@@ -61,6 +69,18 @@ data class MemberLocation(
     @get:Exclude
     val endedAt: Timestamp? get() = stoppedAt ?: sharingUntil
 
+    /**
+     * Why a member's phone went quiet, as far as we can tell: it said it was switching off,
+     * or its last battery reading was nearly empty (and not charging), or we don't know.
+     */
+    @get:Exclude
+    val quietCause: QuietCause
+        get() = when {
+            phoneOffAt != null -> QuietCause.SWITCHED_OFF
+            battery != null && battery <= BatteryRules.LIKELY_DEAD_PERCENT && !charging -> QuietCause.BATTERY_LIKELY_DEAD
+            else -> QuietCause.UNKNOWN
+        }
+
     companion object {
         /** Phones send at least once a minute, so 3 minutes of silence means something is wrong. */
         const val STALE_AFTER_MS = 3 * 60_000L
@@ -68,6 +88,8 @@ data class MemberLocation(
 }
 
 enum class MemberStatus { LIVE, STALE, SOS, STOPPED }
+
+enum class QuietCause { SWITCHED_OFF, BATTERY_LIKELY_DEAD, UNKNOWN }
 
 /** A member's journey as the circle sees it (see data/Journey.kt for the phone's own copy). */
 data class JourneyInfo(
@@ -100,6 +122,8 @@ data class Alert(
     val confidence: Float = 1f,
     val lat: Double? = null,
     val lng: Double? = null,
+    /** Battery % for LOW_BATTERY / PHONE_OFF alerts. */
+    val battery: Int? = null,
     val createdAt: Timestamp? = null,
 ) {
     @get:Exclude
@@ -114,8 +138,13 @@ enum class AlertType(val label: String) {
     SAFE("Marked safe"),
     ARRIVED("Arrived safely"),
     JOURNEY_LATE("Didn't arrive on time"),
-    JOURNEY_STUCK("Stopped moving during a journey");
+    JOURNEY_STUCK("Stopped moving during a journey"),
+    LOW_BATTERY("Phone battery is low"),
+    PHONE_OFF("Phone switched off");
 
     /** "Safe" and "arrived" are good news: shown in green, not as an alarm. */
     val isGoodNews: Boolean get() = this == SAFE || this == ARRIVED
+
+    /** Worth knowing, but not a call for help (no "needs help!" headline). */
+    val isWarning: Boolean get() = this == LOW_BATTERY || this == PHONE_OFF
 }

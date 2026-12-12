@@ -2,16 +2,22 @@ package com.safecircle.app.service
 
 import android.Manifest
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.BatteryManager
 import android.os.IBinder
 import android.text.format.DateUtils
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.google.firebase.Timestamp
 import com.safecircle.app.SafeCircleApp
+import com.safecircle.app.data.BatteryAction
+import com.safecircle.app.data.BatteryState
+import com.safecircle.app.data.BatteryWatch
 import com.safecircle.app.data.Geo
 import com.safecircle.app.data.Journey
 import com.safecircle.app.data.JourneyProblem
@@ -21,7 +27,9 @@ import com.safecircle.app.data.StillnessTracker
 import com.safecircle.app.data.Trail
 import com.safecircle.app.data.model.TrailPoint
 import com.safecircle.app.data.model.AlertType
+import com.safecircle.app.data.model.MemberLocation
 import com.safecircle.app.data.model.MemberStatus
+import com.safecircle.app.data.model.QuietCause
 import com.safecircle.app.ml.MotionDetector
 import com.safecircle.app.ml.MotionEvent
 import com.safecircle.app.ml.ScreamDetector
@@ -45,12 +53,16 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * "Guardian mode": a foreground service that keeps running with the screen off and
  *  1. shares live location with the user's circles for the time they chose (see LocationSharing),
  *  2. runs the AI detectors (scream audio + fall/struggle motion),
- *  3. listens for alerts from other circle members and notifies the user.
+ *  3. listens for alerts from other circle members and notifies the user,
+ *  4. watches the battery: warns the user, tells the circle when it gets very low, and sends a
+ *     last message when the phone switches off (see BatteryWatch).
  *
  * When a detector fires, a 10-second cancellable countdown starts before the SOS is sent.
  * That gives the user a chance to cancel a false alarm.
@@ -75,6 +87,11 @@ class GuardianService : Service() {
     @Volatile private var lastJourneyStart: Long? = null
     @Volatile private var arrivingFor: Long? = null
     private val startedAt = Timestamp.now()
+    @Volatile private var battery: BatteryState? = null
+    private val batteryWatch = BatteryWatch()
+    @Volatile private var shuttingDown = false
+    private var batteryReceiver: BroadcastReceiver? = null
+    private var shutdownReceiver: BroadcastReceiver? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -125,7 +142,12 @@ class GuardianService : Service() {
             .map { list -> list.map { it.id } }
             .catch { emit(emptyList()) }
             .distinctUntilChanged()
-        scope.launch { groupIdsFlow.collect { groupIds = it } }
+        scope.launch {
+            groupIdsFlow.collect {
+                groupIds = it
+                battery?.let { b -> checkBattery(b) } // circles just loaded: a pending 10% alert can go out now
+            }
+        }
 
         // 1. Live location → every circle, but only while LocationSharing says so
         //    (timer still running, or an SOS is active).
@@ -136,6 +158,7 @@ class GuardianService : Service() {
                     if (LocationSharing.isSharing(until, sos, System.currentTimeMillis())) {
                         if (!sharingNow) trail = emptyList() // a new sharing session starts a new trail
                         sharingNow = true
+                        battery?.let { checkBattery(it) } // already low when sharing starts? tell the circle now
                         shareLiveLocation(uid, name, if (sos) LocationSharing.FOREVER else until)
                     } else if (sharingNow) {
                         sharingNow = false
@@ -163,6 +186,72 @@ class GuardianService : Service() {
 
         // 3. Alerts from other members of my circles.
         scope.launch { listenForCircleAlerts(uid, groupIdsFlow) }
+
+        // 4. Battery and switching off.
+        watchBattery(uid, name)
+    }
+
+    /**
+     * Android announces every battery change (a "sticky" broadcast: registering also delivers the
+     * current level at once) and, a few seconds before powering off, ACTION_SHUTDOWN.
+     */
+    private fun watchBattery(uid: String, name: String) {
+        batteryReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                if (level < 0 || scale <= 0) return
+                val state = BatteryState(
+                    percent = level * 100 / scale,
+                    charging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0,
+                )
+                if (state == battery) return // also sent for temperature/voltage changes: ignore those
+                battery = state
+                checkBattery(state)
+            }
+        }
+        ContextCompat.registerReceiver(this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+
+        shutdownReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                shuttingDown = true
+                if (!sharingNow) return // the circle can't see us anyway, so there is nothing to say
+                // Android gives a few seconds: send the last message in one go and wait for it.
+                // Its own scope: the service may be destroyed meanwhile, and that must not cancel this.
+                val pending = goAsync()
+                val ids = groupIds
+                val loc = container.locations.lastKnown
+                val writes = listOfNotNull(
+                    container.locations.markPhoneOff(uid, ids, battery),
+                    container.alerts.create(ids, uid, name, AlertType.PHONE_OFF, 1f, loc?.latitude, loc?.longitude, battery?.percent),
+                )
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        withTimeoutOrNull(SHUTDOWN_WAIT_MS) { writes.forEach { runCatching { it.await() } } }
+                    } finally {
+                        pending.finish()
+                    }
+                }
+            }
+        }
+        ContextCompat.registerReceiver(this, shutdownReceiver, IntentFilter(Intent.ACTION_SHUTDOWN), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    /** Called on each new battery reading (main thread) and when sharing starts (background). */
+    private fun checkBattery(state: BatteryState) {
+        // The circle can only be told while sharing, and once we know which circles we're in.
+        val canTellCircle = sharingNow && groupIds.isNotEmpty()
+        val action = synchronized(batteryWatch) { batteryWatch.update(state, canTellCircle) } ?: return
+        when (action) {
+            BatteryAction.WARN_SELF ->
+                Notifications.notify(this, Notifications.ID_BATTERY, Notifications.batteryLow(this, state.percent, circleTold = false, sharing = sharingNow))
+            BatteryAction.WARN_CIRCLE -> {
+                val uid = myUid ?: return
+                val loc = container.locations.lastKnown
+                container.alerts.create(groupIds, uid, container.auth.displayName, AlertType.LOW_BATTERY, 1f, loc?.latitude, loc?.longitude, state.percent)
+                Notifications.notify(this, Notifications.ID_BATTERY, Notifications.batteryLow(this, state.percent, circleTold = true, sharing = true))
+            }
+        }
     }
 
     /**
@@ -180,7 +269,7 @@ class GuardianService : Service() {
             onJourneyFix(loc.latitude, loc.longitude, now)
             val ids = groupIds
             if (ids.isNotEmpty() && Geo.shouldPublish(lastLat, lastLng, lastSentAt, loc.latitude, loc.longitude, now)) {
-                container.locations.publish(uid, name, ids, loc, until = until, trail = trail)
+                container.locations.publish(uid, name, ids, loc, until = until, trail = trail, battery = battery)
                 lastLat = loc.latitude; lastLng = loc.longitude; lastSentAt = now
             }
         }
@@ -325,9 +414,21 @@ class GuardianService : Service() {
                     if (status == MemberStatus.LIVE || status == MemberStatus.SOS) return@forEach
                     warned += key
                     val expected = DateUtils.formatDateTime(this, j.expectedBy, DateUtils.FORMAT_SHOW_TIME)
-                    Notifications.notify(this, key.hashCode(), Notifications.journeyOverdue(this, m.name, j.destName, expected))
+                    Notifications.notify(this, key.hashCode(), Notifications.journeyOverdue(this, m.name, j.destName, expected, quietReason(m)))
                 }
             }
+    }
+
+    /** "Their phone switched off at 10:12 PM (battery 2%)." or null if we don't know why it's quiet. */
+    private fun quietReason(m: MemberLocation): String? {
+        val pct = m.battery?.let { " (battery $it%)" } ?: ""
+        return when (m.quietCause) {
+            QuietCause.SWITCHED_OFF -> m.phoneOffAt?.let {
+                "Their phone switched off at ${DateUtils.formatDateTime(this, it.toDate().time, DateUtils.FORMAT_SHOW_TIME)}$pct."
+            }
+            QuietCause.BATTERY_LIKELY_DEAD -> "Their battery was nearly empty$pct, so the phone has probably died."
+            QuietCause.UNKNOWN -> null
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -381,6 +482,19 @@ class GuardianService : Service() {
     }
 
     override fun onDestroy() {
+        batteryReceiver?.let { unregisterReceiver(it) }
+        shutdownReceiver?.let { unregisterReceiver(it) }
+        Notifications.cancel(this, Notifications.ID_BATTERY)
+        if (shuttingDown) {
+            // The phone is powering off, not the user turning Guardian off: leave the dot, the
+            // "switched off" note and any journey in place, so the circle can still be warned.
+            scope.cancel()
+            screamDetector?.stop()
+            motionDetector?.stop()
+            _running.value = false
+            super.onDestroy()
+            return
+        }
         scope.cancel() // first, so the timer loop can't re-post the notification after this
         // Guardian off = sharing off (the circle keeps a faded "stopped sharing" dot at the last position).
         myUid?.let { container.journeys.abandon(it, groupIds) }
@@ -405,6 +519,7 @@ class GuardianService : Service() {
         const val ACTION_JOURNEY_OK = "com.safecircle.app.JOURNEY_OK"
         private const val COUNTDOWN_SECONDS = 10
         private const val SOS_COOLDOWN_MS = 2 * 60_000L
+        private const val SHUTDOWN_WAIT_MS = 3_000L
 
         private val _running = MutableStateFlow(false)
         val running: StateFlow<Boolean> = _running.asStateFlow()

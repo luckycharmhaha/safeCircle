@@ -1,5 +1,6 @@
 package com.safecircle.app.data.repo
 
+import com.google.android.gms.tasks.Task
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
@@ -16,13 +17,19 @@ class AlertRepository(private val db: FirebaseFirestore) {
     private fun col(groupId: String) = db.collection("groups").document(groupId).collection("alerts")
 
     /**
-     * Writes one alert into each of the user's circles. Not awaited on purpose: Firestore
-     * queues the write offline and syncs later, while the caller (SOS) must never block.
+     * Writes one alert into each of the user's circles, in one batch. Callers usually don't wait
+     * for it: Firestore queues the write offline and syncs later, and an SOS must never block.
+     * The returned write lets the phone-switching-off case wait a few seconds for it.
      */
-    fun create(groupIds: List<String>, uid: String, name: String, type: AlertType, confidence: Float, lat: Double?, lng: Double?) {
+    fun create(
+        groupIds: List<String>, uid: String, name: String, type: AlertType, confidence: Float,
+        lat: Double?, lng: Double?, battery: Int? = null,
+    ): Task<Void> {
         val now = Timestamp.now()
+        val batch = db.batch()
         groupIds.forEach { gid ->
-            col(gid).add(
+            batch.set(
+                col(gid).document(),
                 mapOf(
                     "groupId" to gid,
                     "uid" to uid,
@@ -31,10 +38,12 @@ class AlertRepository(private val db: FirebaseFirestore) {
                     "confidence" to confidence,
                     "lat" to lat,
                     "lng" to lng,
+                    "battery" to battery,
                     "createdAt" to now,
                 )
             )
         }
+        return batch.commit()
     }
 
     fun alerts(groupId: String): Flow<List<Alert>> = callbackFlow {

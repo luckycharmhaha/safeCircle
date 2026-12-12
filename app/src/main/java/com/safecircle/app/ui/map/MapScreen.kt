@@ -42,10 +42,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.firebase.Timestamp
+import com.safecircle.app.data.BatteryRules
 import com.safecircle.app.data.Geo
 import com.safecircle.app.data.JourneyRules
 import com.safecircle.app.data.model.MemberLocation
 import com.safecircle.app.data.model.MemberStatus
+import com.safecircle.app.data.model.QuietCause
 import com.safecircle.app.ui.appContainer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
@@ -444,7 +446,11 @@ private fun List<MemberLocation>.toFeatures(now: Long, clock: (Timestamp?) -> St
                 "label",
                 when (status) {
                     MemberStatus.SOS -> "SOS: ${m.name}"
-                    MemberStatus.STALE -> "${m.name} · ${ago(m.updatedAt, now)}"
+                    MemberStatus.STALE -> when (m.quietCause) {
+                        QuietCause.SWITCHED_OFF -> "${m.name} · phone off"
+                        QuietCause.BATTERY_LIKELY_DEAD -> "${m.name} · battery died?"
+                        QuietCause.UNKNOWN -> "${m.name} · ${ago(m.updatedAt, now)}"
+                    }
                     MemberStatus.STOPPED -> clock(m.endedAt)?.let { "${m.name} · stopped sharing at $it" } ?: "${m.name} · stopped sharing"
                     MemberStatus.LIVE -> m.name
                 },
@@ -520,13 +526,24 @@ private fun MemberCard(
     val context = LocalContext.current
     val status = m.status(now)
     val updated = ago(m.updatedAt, now)
+    val pct = m.battery?.let { " (battery $it%)" } ?: ""
     val detail = when {
         status == MemberStatus.STOPPED ->
             "Stopped sharing at ${clockTime(context, m.endedAt) ?: "an unknown time"}. This is the last known location."
-        status == MemberStatus.STALE -> "Last seen $updated. No signal, or the phone is off?"
+        status == MemberStatus.STALE -> when (m.quietCause) {
+            QuietCause.SWITCHED_OFF ->
+                "Phone switched off at ${clockTime(context, m.phoneOffAt) ?: "an unknown time"}$pct. This is the last known location."
+            QuietCause.BATTERY_LIKELY_DEAD ->
+                "Phone likely died at ${clockTime(context, m.updatedAt) ?: "an unknown time"}$pct. This is the last known location."
+            QuietCause.UNKNOWN -> "Last seen $updated. No signal, or the phone is off?"
+        }
         m.sos -> "Updated $updated · sharing until they're safe"
         m.sharingUntil == null -> "Updated $updated · sharing until they stop"
         else -> "Updated $updated · sharing until ${clockTime(context, m.sharingUntil)}"
+    }
+    // Battery of a phone that is still updating: "Battery 34%", "Battery 8% (charging)".
+    val batteryLine = m.battery?.takeIf { status == MemberStatus.LIVE || status == MemberStatus.SOS }?.let {
+        "Battery $it%" + if (m.charging) " (charging)" else ""
     }
     Card(modifier.fillMaxWidth()) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -537,6 +554,13 @@ private fun MemberCard(
                     color = if (m.sos) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 )
                 Text(detail, style = MaterialTheme.typography.bodySmall)
+                batteryLine?.let {
+                    val low = (m.battery ?: 100) <= BatteryRules.CIRCLE_WARN_PERCENT && !m.charging
+                    Text(
+                        it, style = MaterialTheme.typography.bodySmall,
+                        color = if (low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 m.journey?.let { j ->
                     Text(
                         "Going to ${j.destName} · expected by ${clock(context, j.expectedBy)}" +

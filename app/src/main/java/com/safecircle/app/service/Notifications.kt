@@ -20,12 +20,14 @@ object Notifications {
     const val CHANNEL_GUARDIAN = "guardian"
     const val CHANNEL_ALERTS = "alerts"
     const val CHANNEL_SHARING = "sharing"
+    const val CHANNEL_BATTERY = "battery"
 
     const val ID_GUARDIAN = 1
     const val ID_COUNTDOWN = 2
     const val ID_SOS_SENT = 3
     const val ID_SHARING = 4
     const val ID_JOURNEY = 5
+    const val ID_BATTERY = 6
 
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -37,6 +39,10 @@ object Notifications {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_SHARING, "Location sharing", NotificationManager.IMPORTANCE_DEFAULT)
                 .apply { description = "Reminders before your location sharing ends" }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_BATTERY, "Low battery", NotificationManager.IMPORTANCE_HIGH)
+                .apply { description = "Your battery is low while SafeCircle is protecting you" }
         )
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ALERTS, "Emergency alerts", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -84,6 +90,22 @@ object Notifications {
             .setAutoCancel(true)
             .build()
 
+    /** Own phone: battery low. [circleTold]: the circle was just alerted (the 10% warning). */
+    fun batteryLow(context: Context, percent: Int, circleTold: Boolean, sharing: Boolean) =
+        NotificationCompat.Builder(context, CHANNEL_BATTERY)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_low_battery)
+            .setContentTitle("Battery $percent%")
+            .setContentText(
+                when {
+                    circleTold -> "Your circle was told your battery is low and can see your last location. Charge soon."
+                    sharing -> "Charge soon. Your circle will be told if it drops to 10%."
+                    else -> "Charge soon. SafeCircle can't protect you once your phone dies."
+                }
+            )
+            .setContentIntent(openApp(context))
+            .setAutoCancel(true)
+            .build()
+
     fun countdown(context: Context, type: AlertType, secondsLeft: Int) =
         NotificationCompat.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
@@ -120,16 +142,21 @@ object Notifications {
     fun circleAlert(context: Context, alert: Alert) =
         NotificationCompat.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setContentTitle(
-                when (alert.alertType) {
-                    AlertType.SAFE -> "${alert.name} is safe"
-                    AlertType.ARRIVED -> "${alert.name} arrived safely"
-                    else -> "${alert.name} needs help!"
+            .setContentTitle(alertTitle(alert))
+            .setContentText(
+                when {
+                    alert.alertType.isWarning -> if (alert.lat != null) "Tap to see their last location." else "Their last location is on the map."
+                    else -> alert.alertType.label + if (alert.lat != null) ". Tap to see location." else ""
                 }
             )
-            .setContentText(alert.alertType.label + if (alert.lat != null) ". Tap to see location." else "")
-            .setPriority(if (alert.alertType.isGoodNews) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_MAX)
-            .setCategory(if (alert.alertType.isGoodNews) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_ALARM)
+            .setPriority(
+                when {
+                    alert.alertType.isGoodNews -> NotificationCompat.PRIORITY_DEFAULT
+                    alert.alertType.isWarning -> NotificationCompat.PRIORITY_HIGH
+                    else -> NotificationCompat.PRIORITY_MAX
+                }
+            )
+            .setCategory(if (alert.alertType.isGoodNews || alert.alertType.isWarning) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(true)
             .setContentIntent(
                 if (alert.lat != null && alert.lng != null) {
@@ -141,6 +168,18 @@ object Notifications {
                 } else openApp(context)
             )
             .build()
+
+    /** Headline for an alert from the circle, also used in the app's alert list. */
+    fun alertTitle(alert: Alert): String {
+        val pct = alert.battery?.let { " ($it%)" } ?: ""
+        return when (alert.alertType) {
+            AlertType.SAFE -> "${alert.name} is safe"
+            AlertType.ARRIVED -> "${alert.name} arrived safely"
+            AlertType.LOW_BATTERY -> "${alert.name}'s battery is low$pct"
+            AlertType.PHONE_OFF -> "${alert.name}'s phone switched off$pct"
+            else -> "${alert.name} needs help!"
+        }
+    }
 
     /** Journey: "Are you OK?" Unanswered by the deadline -> circle alert + SMS. */
     fun journeyCheck(context: Context, late: Boolean, destName: String, secondsLeft: Long) =
@@ -168,16 +207,20 @@ object Notifications {
             .build()
 
     /** On a circle member's phone: someone's journey is overdue and their phone has gone quiet. */
-    fun journeyOverdue(context: Context, name: String, destName: String, expectedAt: String) =
-        NotificationCompat.Builder(context, CHANNEL_ALERTS)
+    fun journeyOverdue(context: Context, name: String, destName: String, expectedAt: String, reason: String? = null): android.app.Notification {
+        val text = if (reason != null) "Expected by $expectedAt. $reason Try calling them."
+            else "Expected by $expectedAt and their phone isn't updating. Try calling them."
+        return NotificationCompat.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentTitle("$name hasn't reached $destName")
-            .setContentText("Expected by $expectedAt and their phone isn't updating. Try calling them.")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setContentIntent(openApp(context))
             .setAutoCancel(true)
             .build()
+    }
 
     fun notify(context: Context, id: Int, notification: android.app.Notification) {
         if (Build.VERSION.SDK_INT >= 33 &&
