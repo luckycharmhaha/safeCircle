@@ -70,7 +70,8 @@ object Notifications {
                     addAction(0, "Stop sharing", confirmStopSharing(context))
                 }
             }
-            .addAction(0, "Stop guardian", servicePending(context, GuardianService.ACTION_STOP, 10))
+            // Also opens the app with "Turn off guardian mode?" first, for the same reason.
+            .addAction(0, "Stop guardian", openAppWith(context, MainActivity.ACTION_CONFIRM_STOP_GUARDIAN, 10))
             .build()
 
     fun sharingEndsSoon(context: Context, minutesLeft: Int) =
@@ -239,11 +240,12 @@ object Notifications {
         PendingIntent.FLAG_IMMUTABLE,
     )
 
-    private fun confirmStopSharing(context: Context) = PendingIntent.getActivity(
-        context, 13,
-        Intent(context, MainActivity::class.java)
-            .setAction(MainActivity.ACTION_CONFIRM_STOP_SHARING)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    private fun confirmStopSharing(context: Context) =
+        openAppWith(context, MainActivity.ACTION_CONFIRM_STOP_SHARING, 13)
+
+    private fun openAppWith(context: Context, action: String, requestCode: Int) = PendingIntent.getActivity(
+        context, requestCode,
+        Intent(context, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE,
     )
 

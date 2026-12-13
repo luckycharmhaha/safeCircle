@@ -5,11 +5,14 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.safecircle.app.ui.AppRoot
 import com.safecircle.app.ui.appContainer
+import com.safecircle.app.service.GuardianService
+import com.safecircle.app.ui.home.StopGuardianDialog
 import com.safecircle.app.ui.home.StopSharingDialog
 import com.safecircle.app.ui.groups.InviteLink
 import com.safecircle.app.ui.theme.SafeCircleTheme
@@ -21,6 +24,9 @@ class MainActivity : ComponentActivity() {
 
     /** The Guardian notification's "Stop sharing" was tapped: ask before stopping. */
     private var confirmStopSharing by mutableStateOf(false)
+
+    /** The Guardian notification's "Stop guardian" was tapped: ask before turning it off. */
+    private var confirmStopGuardian by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,6 +51,15 @@ class MainActivity : ComponentActivity() {
                         onKeep = { confirmStopSharing = false },
                     )
                 }
+                if (confirmStopGuardian) {
+                    val c = appContainer()
+                    val journey by c.journeys.active.collectAsState()
+                    StopGuardianDialog(
+                        journeyTo = journey?.destName,
+                        onStop = { GuardianService.stop(this); confirmStopGuardian = false },
+                        onKeep = { confirmStopGuardian = false },
+                    )
+                }
             }
         }
     }
@@ -57,11 +72,13 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         if (intent?.action == ACTION_CONFIRM_STOP_SHARING) { confirmStopSharing = true; return }
+        if (intent?.action == ACTION_CONFIRM_STOP_GUARDIAN) { confirmStopGuardian = true; return }
         if (intent?.action != Intent.ACTION_VIEW) return
         InviteLink.codeFrom(intent.data?.path)?.let { pendingInviteCode = it }
     }
 
     companion object {
         const val ACTION_CONFIRM_STOP_SHARING = "com.safecircle.app.CONFIRM_STOP_SHARING"
+        const val ACTION_CONFIRM_STOP_GUARDIAN = "com.safecircle.app.CONFIRM_STOP_GUARDIAN"
     }
 }

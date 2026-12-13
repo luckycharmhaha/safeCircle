@@ -97,7 +97,6 @@ class GuardianService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
             ACTION_CANCEL_SOS -> { cancelPendingSos(); return START_STICKY }
             ACTION_EXTEND_SHARING -> { if (started) container.sharing.extend() else stopSelf(); return START_STICKY }
             ACTION_JOURNEY_OK -> {
@@ -511,7 +510,6 @@ class GuardianService : Service() {
     private fun has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
     companion object {
-        const val ACTION_STOP = "com.safecircle.app.STOP"
         const val ACTION_CANCEL_SOS = "com.safecircle.app.CANCEL_SOS"
         const val ACTION_EXTEND_SHARING = "com.safecircle.app.EXTEND_SHARING"
         const val ACTION_JOURNEY_OK = "com.safecircle.app.JOURNEY_OK"

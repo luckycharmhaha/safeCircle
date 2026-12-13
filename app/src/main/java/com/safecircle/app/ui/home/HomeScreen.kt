@@ -206,6 +206,16 @@ fun HomeScreen(onOpenContacts: () -> Unit = {}) {
         )
     }
 
+    // Turning Guardian off asks first too: it also stops detection, sharing and any journey.
+    var askStopGuardian by remember { mutableStateOf(false) }
+    if (askStopGuardian) {
+        StopGuardianDialog(
+            journeyTo = journey?.destName,
+            onStop = { askStopGuardian = false; GuardianService.stop(context) },
+            onKeep = { askStopGuardian = false },
+        )
+    }
+
     fun restartGuardianIfRunning() {
         if (guardianOn) { GuardianService.stop(context); GuardianService.start(context) }
     }
@@ -279,7 +289,7 @@ fun HomeScreen(onOpenContacts: () -> Unit = {}) {
                                 onOpenContacts()
                             } else if (on) {
                                 askDuration = true
-                            } else GuardianService.stop(context)
+                            } else askStopGuardian = true
                         }
                         if (guardianOn) {
                             SharingStatus(
