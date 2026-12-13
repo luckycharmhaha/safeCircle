@@ -361,11 +361,18 @@ Committed as the low-battery feature. Not yet tested with a 2nd phone in the cir
   The one-tap service action `ACTION_STOP_SHARING` was removed. If an SOS or journey started meanwhile, Stop does nothing.
 - Home screen "Stop sharing" uses the same dialog. Both tested on the phone; 68 tests pass.
 
+Stop-sharing commit `f1e1929` pushed.
+
+### Fixed: "Stop guardian" asks first (phone-tested, commit `d5ea47b`, not pushed)
+- Notification "Stop guardian" opens the app (`MainActivity.ACTION_CONFIRM_STOP_GUARDIAN`) with
+  `ui/home/StopGuardianDialog.kt` ("Turn off guardian mode?" Turn off / Keep on; names a journey it would cancel).
+  The Home Guardian switch uses the same dialog. Service action `ACTION_STOP` removed. 68 tests pass.
+- Lesson: after a code change, check the phone has the new build (`adb shell dumpsys package com.safecircle.app`
+  -> lastUpdateTime) before testing; the first test ran on the old build.
+
 ### Next session: start here
-1. Same confirm for the notification's **"Stop guardian"** button (same accidental-tap spot, and it also turns off
-   scream/fall detection). Maybe also the Guardian switch on Home. User agreed to do this next.
-2. Then fake call (answers below), or the scream sound test (Session 8).
-3. Not pushed: the Stop-sharing commit. Push when the user says so.
+1. Fake call (answers below), or the scream sound test (Session 8).
+2. Not pushed: `d5ea47b`. Push when the user says so.
 
 ### Fake call: user's answers (not started, continue later)
 - **Voice:** a different voice per caller (Mom, Dad, friend, sister, brother, ...). To discuss: built-in voices
