@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.safecircle.app.data.FakeCallSettings
 import com.safecircle.app.data.JourneyManager
 import com.safecircle.app.data.LocationSharing
 import com.safecircle.app.data.SavedPlaces
@@ -45,4 +46,5 @@ class AppContainer(context: Context) {
     val sos = SosManager(context, auth, groups, locations, sharing, contacts, alerts)
     val places = SavedPlaces(context)
     val journeys = JourneyManager(context, auth, groups, locations, sharing, alerts)
+    val fakeCalls = FakeCallSettings(context)
 }

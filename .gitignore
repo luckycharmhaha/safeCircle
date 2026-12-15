@@ -16,3 +16,4 @@ google-services.json
 # Firebase deploy cache
 .firebase/
 firebase-debug.log
+__pycache__/

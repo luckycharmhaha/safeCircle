@@ -12,6 +12,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Fake call: ring over the lock screen, earpiece audio, screen off near the ear. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
@@ -47,5 +51,33 @@
             android:name=".service.GuardianService"
             android:exported="false"
             android:foregroundServiceType="location|microphone" />
+
+        <!-- Fake call: its own task, so ending the call never shows SafeCircle behind it. -->
+        <activity
+            android:name=".ui.fakecall.FakeCallActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:showWhenLocked="true"
+            android:taskAffinity="com.safecircle.app.fakecall"
+            android:theme="@style/Theme.SafeCircle"
+            android:turnScreenOn="true" />
+
+        <service
+            android:name=".service.FakeCallService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+
+        <service
+            android:name=".service.FakeCallTileService"
+            android:exported="true"
+            android:icon="@android:drawable/ic_menu_call"
+            android:label="Fake call"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

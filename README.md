@@ -105,3 +105,7 @@ Run them with `./gradlew test`.
    Keep **Test mode** on while trying the automatic alerts.
 
 See [docs/LEARNING_GUIDE.md](docs/LEARNING_GUIDE.md) for how the code works, step by step.
+
+## Credits
+
+- Fake-call voices: [ElevenLabs](https://elevenlabs.io) (free plan, non-commercial use with attribution).

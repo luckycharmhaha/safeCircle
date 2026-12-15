@@ -382,6 +382,63 @@ Stop-sharing commit `f1e1929` pushed.
 - **Trigger:** Quick Settings tile (swipe down -> Fake call). Not chosen: Home button, Guardian notification button
   (ask whether some in-app place is still needed to set callers/delay).
 
+## Session 11 (13-14 Dec 2026): fake call phase 1 (NOT committed, partly phone-tested)
+
+Pushed earlier this session: `d5ea47b` (Stop guardian confirm) + `0ba1277` (notes). Then fake call, built in 2 phases:
+phase 1 = the call itself (now), phase 2 = "Do you feel safe?" check-in after the call (later).
+
+### Built (72 tests pass, installed on the phone, uncommitted)
+- `data/FakeCall.kt`: `Caller` (id, name, built-in voice name, pitch, speed, lines), `FakeCallers` (Mom, Dad, Didi,
+  Bhaiya, Priya; delays 0/10/30/60 s; 4 s pause after each line; 30 s ring timeout), `FakeCallSettings` (prefs).
+  Tests: `FakeCallTest` (4).
+- `service/FakeCallService.kt`: short foreground service: waits (countdown notification + Cancel), then rings
+  (ringtone + vibration, follows silent/vibrate mode) with a CallStyle incoming-call notification + full-screen intent.
+  `phase` StateFlow (Idle / Waiting / Ringing). Stops on answer/decline/30 s.
+- `ui/fakecall/FakeCallActivity.kt` + `FakeCallScreens.kt`: ringing screen (Answer/Decline) and in-call screen
+  (timer, Mute/Keypad for show, Speaker, End). Over the lock screen, own task, not in Recents, screen off near the ear.
+- `ui/fakecall/CallVoice.kt`: plays recorded clips `res/raw/fakecall_<caller>_<n>.mp3` if present, else built-in
+  text-to-speech (Google en-IN voices ena/enc/end/ene). Earpiece by default (call mode), Speaker toggle.
+- `service/FakeCallTileService.kt`: Quick Settings tile "Fake call" (tap = start, tap while waiting = cancel).
+- `ui/home/FakeCallCard.kt` on Safety: pick caller + delay, "Hear <name>'s voice", "Call me", "Add to Quick Settings"
+  (shows the result; manual steps always shown), "Allow" for full-screen notifications if needed.
+- Manifest: activity, 2 services, USE_FULL_SCREEN_INTENT, MODIFY_AUDIO_SETTINGS, WAKE_LOCK.
+
+### Phone test so far
+- Call rings and can be answered: OK.
+- Voice: built-in text-to-speech sounds robotic / "AI" even with real en-IN voices. User chose **ElevenLabs** clips.
+- Add-tile button: Samsung returned "already added" (result 1) without a prompt; the tile is somewhere in the panel
+  (swipe down twice, tile pages / pencil Edit). Tile tap itself NOT tested yet.
+
+### Next session: start here
+1. User makes a free ElevenLabs account (no card) and adds `ELEVENLABS_API_KEY=...` to `local.properties`
+   (git-ignored; never paste the key in chat). Key permissions: Text to Speech + Voices read/write.
+2. `python tools/caller_voices.py list female` / `list male`: give the user preview links, they pick voices.
+   `python tools/caller_voices.py use <caller> <owner_id> <voice_id>` per caller (free plan may limit voice count:
+   callers can share). Then `python tools/caller_voices.py generate` -> res/raw clips (~1,000 characters).
+3. Rebuild, install, test the voice + the tile, then commit phase 1. README: credit "Voices by ElevenLabs"
+   (free plan = non-commercial with attribution).
+4. Then phase 2: check-in after the call ("Do you feel safe?", no answer in 2 min -> circle alert, Test mode applies).
+
+## Session 12 (15-16 Dec 2026): fake call voices done, phase 1 committed
+
+- ElevenLabs free account + API key (`ELEVENLABS_API_KEY` in local.properties). `caller_voices.py list/use` work, but
+  `generate` fails: **free plan can't use library voices through the API** (402 paid_plan_required).
+- So the clips were made on the ElevenLabs website (Text to Speech, Eleven Multilingual v2, settings Reset to defaults
+  1.00 / 50% / 75% / 0% for each voice, since picking a voice loads its own settings): one clip per caller, all lines
+  joined with `<break time="3s" />`, saved as `res/raw/fakecall_<caller>_0.mp3`. The app plays it as-is (no code change).
+- Voices: Mom = Alisha, Dad = Ranbir (Warm and Friendly), Didi = Monika (Natural Conversations), Bhaiya = Siddhu,
+  Priya = Simran (`tools/caller_voices.json`).
+- Longer scripts (10 lines, ~50-60 s each) in `FakeCall.kt`. User's choice: the caller **never hangs up**; after the
+  last line the call stays connected and silent until End.
+- "Hear voice" now plays the whole clip (could be shortened later).
+- README: "Voices by ElevenLabs" credit. Credits used ~4,100 of 10,000 this month.
+- Phone-tested (voice + call), committed. Not pushed.
+
+### Next session: start here
+1. Push when the user says so.
+2. Fake call phase 2: "Do you feel safe?" check-in after the call (no answer in 2 min -> circle alert, Test mode applies).
+3. Or the scream sound test (Session 8).
+
 ## Session 1: to-do list (kept for reference)
 
 ### To-do / next session

@@ -12,7 +12,10 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.app.Person
 import com.safecircle.app.MainActivity
+import com.safecircle.app.data.Caller
+import com.safecircle.app.ui.fakecall.FakeCallActivity
 import com.safecircle.app.data.model.Alert
 import com.safecircle.app.data.model.AlertType
 
@@ -21,6 +24,8 @@ object Notifications {
     const val CHANNEL_ALERTS = "alerts"
     const val CHANNEL_SHARING = "sharing"
     const val CHANNEL_BATTERY = "battery"
+    const val CHANNEL_FAKE_CALL = "fake_call"
+    const val CHANNEL_FAKE_CALL_TIMER = "fake_call_timer"
 
     const val ID_GUARDIAN = 1
     const val ID_COUNTDOWN = 2
@@ -28,6 +33,7 @@ object Notifications {
     const val ID_SHARING = 4
     const val ID_JOURNEY = 5
     const val ID_BATTERY = 6
+    const val ID_FAKE_CALL = 7
 
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -43,6 +49,18 @@ object Notifications {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_BATTERY, "Low battery", NotificationManager.IMPORTANCE_HIGH)
                 .apply { description = "Your battery is low while SafeCircle is protecting you" }
+        )
+        nm.createNotificationChannel(
+            // The service plays the ringtone itself (so it can stop it on answer): the channel stays silent.
+            NotificationChannel(CHANNEL_FAKE_CALL, "Fake calls", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "The pretend incoming call"
+                setSound(null, null)
+                enableVibration(false)
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_FAKE_CALL_TIMER, "Fake call timer", NotificationManager.IMPORTANCE_LOW)
+                .apply { description = "Shown while waiting for a fake call to ring" }
         )
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ALERTS, "Emergency alerts", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -225,6 +243,44 @@ object Notifications {
             .build()
     }
 
+    /** "Call from Mom in 30 s" with Cancel, while the fake call waits to ring. */
+    fun fakeCallWaiting(context: Context, caller: Caller, ringsAt: Long) =
+        NotificationCompat.Builder(context, CHANNEL_FAKE_CALL_TIMER)
+            .setSmallIcon(android.R.drawable.ic_menu_call)
+            .setContentTitle("Call from ${caller.name}")
+            .setContentText("Your phone will ring soon")
+            .setWhen(ringsAt)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setOngoing(true)
+            .addAction(0, "Cancel", fakeCallStop(context, 20))
+            .build()
+
+    /** Looks and behaves like a normal incoming call: full screen when the phone is locked. */
+    fun fakeCallIncoming(context: Context, caller: Caller): android.app.Notification {
+        val person = Person.Builder().setName(caller.name).setImportant(true).build()
+        return NotificationCompat.Builder(context, CHANNEL_FAKE_CALL)
+            .setSmallIcon(android.R.drawable.ic_menu_call)
+            .setContentTitle(caller.name)
+            .setContentText("Incoming call")
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setOngoing(true)
+            .setFullScreenIntent(FakeCallActivity.pending(context, caller.id, answered = false, requestCode = 21), true)
+            .setContentIntent(FakeCallActivity.pending(context, caller.id, answered = false, requestCode = 21))
+            .setStyle(
+                NotificationCompat.CallStyle.forIncomingCall(
+                    person,
+                    fakeCallStop(context, 22),
+                    FakeCallActivity.pending(context, caller.id, answered = true, requestCode = 23),
+                )
+            )
+            .build()
+    }
+
+    private fun fakeCallStop(context: Context, requestCode: Int) =
+        servicePendingFor(context, FakeCallService::class.java, FakeCallService.ACTION_STOP, requestCode)
+
     fun notify(context: Context, id: Int, notification: android.app.Notification) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -249,9 +305,9 @@ object Notifications {
         PendingIntent.FLAG_IMMUTABLE,
     )
 
-    private fun servicePending(context: Context, action: String, requestCode: Int) = PendingIntent.getService(
-        context, requestCode,
-        Intent(context, GuardianService::class.java).setAction(action),
-        PendingIntent.FLAG_IMMUTABLE,
-    )
+    private fun servicePending(context: Context, action: String, requestCode: Int) =
+        servicePendingFor(context, GuardianService::class.java, action, requestCode)
+
+    private fun servicePendingFor(context: Context, service: Class<*>, action: String, requestCode: Int) =
+        PendingIntent.getService(context, requestCode, Intent(context, service).setAction(action), PendingIntent.FLAG_IMMUTABLE)
 }

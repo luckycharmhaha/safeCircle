@@ -324,6 +324,7 @@ fun HomeScreen(onOpenContacts: () -> Unit = {}) {
                     }
                 }
             }
+            item { FakeCallCard() }
             item { Text("Recent alerts in your circles", style = MaterialTheme.typography.titleMedium) }
             if (alerts.isEmpty()) {
                 item { Text("No alerts yet.", style = MaterialTheme.typography.bodyMedium) }
